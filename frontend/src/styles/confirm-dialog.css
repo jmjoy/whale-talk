@@ -1,0 +1,64 @@
+/* ==========================================================================
+   Confirm dialog: overlay + card, used for destructive confirmations
+   ========================================================================== */
+
+.confirm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.4);
+  animation: confirm-fade-in var(--motion-fast) var(--ease-out);
+}
+
+.confirm-dialog {
+  width: min(360px, calc(100vw - var(--space-6)));
+  background: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5);
+  box-shadow: var(--shadow-lg);
+  animation: confirm-scale-in var(--motion-base) var(--ease-out);
+}
+
+.confirm-dialog-title {
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-lg);
+  font-weight: 640;
+  color: var(--text-primary);
+}
+
+.confirm-dialog-message {
+  margin: 0 0 var(--space-4);
+  font-size: var(--font-sm);
+  line-height: var(--line-normal);
+  color: var(--text-secondary);
+}
+
+.confirm-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+@keyframes confirm-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes confirm-scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}

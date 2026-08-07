@@ -1,0 +1,197 @@
+/* ==========================================================================
+   Composer: footer, textarea, send button, inline controls
+   ========================================================================== */
+
+.chat-footer {
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  background: var(--surface-2);
+  border-top: 1px solid var(--border-subtle);
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  backdrop-filter: blur(var(--glass-blur));
+}
+
+.chat-footer-inner {
+  width: 100%;
+  max-width: var(--content-max);
+  margin: 0 auto;
+}
+
+.search-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--font-sm);
+  padding-bottom: var(--space-2);
+}
+
+.spinner {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Input card */
+.composer {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  background: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-md);
+  transition: border-color var(--motion-base) var(--ease-out),
+    box-shadow var(--motion-base) var(--ease-out);
+}
+
+.composer:focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-md), 0 0 0 3px var(--accent-soft);
+}
+
+.composer textarea {
+  flex: 1;
+  resize: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  padding: 8px 10px;
+  min-height: 40px;
+  max-height: 160px;
+  line-height: var(--line-normal);
+  overflow-y: auto;
+}
+
+.composer textarea::placeholder {
+  color: var(--text-muted);
+}
+
+.composer textarea:focus {
+  outline: none;
+}
+
+.composer textarea:disabled {
+  color: var(--text-muted);
+}
+
+.send-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  background: var(--accent);
+  color: var(--text-on-accent);
+  border: 0;
+  border-radius: var(--radius-lg);
+  padding: 9px var(--space-4);
+  font-weight: 560;
+  flex: none;
+  transition: background var(--motion-fast) var(--ease-out),
+    transform var(--motion-fast) var(--ease-out), opacity var(--motion-fast);
+}
+
+.send-button:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.send-button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.send-button:disabled {
+  opacity: 0.45;
+}
+
+.send-button.is-stop {
+  background: var(--danger);
+}
+
+.send-button.is-stop:hover {
+  filter: brightness(1.08);
+}
+
+/* Inline controls */
+.composer-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  padding: 0 var(--space-1);
+  flex-wrap: wrap;
+}
+
+.composer-control,
+.composer-check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 4px 10px 4px var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-size: var(--font-sm);
+  white-space: nowrap;
+  transition: border-color var(--motion-fast) var(--ease-out),
+    background var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
+}
+
+.composer-control:hover,
+.composer-check:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.composer-control svg,
+.composer-check svg {
+  color: var(--text-muted);
+  flex: none;
+}
+
+.composer-control select {
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--font-sm);
+  padding: 0 var(--space-1) 0 0;
+  cursor: pointer;
+}
+
+.composer-control select:focus {
+  outline: none;
+}
+
+.composer-check {
+  cursor: pointer;
+  user-select: none;
+}
+
+.composer-check.is-on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.composer-check.is-on svg {
+  color: var(--accent);
+}
+
+/* Native checkbox is replaced by the pill state, but stays in the DOM for
+   accessibility and keyboard interaction. */
+.composer-check input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.composer-check:focus-within {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 2px;
+}

@@ -1,0 +1,54 @@
+/* ==========================================================================
+   Layout: app shell and the background stack
+   ========================================================================== */
+
+.app {
+  position: relative;
+  display: flex;
+  height: 100%;
+  isolation: isolate;
+}
+
+/*
+ * Background image layer.
+ *
+ * Kept as its own fixed layer so that `filter: blur()` never touches the UI
+ * text. `scale()` hides the transparent fringe that a blurred element would
+ * otherwise show along the window edges.
+ */
+.app-bg {
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  background-image: var(--app-bg-image, none);
+  background-size: var(--app-bg-size, cover);
+  background-position: center;
+  background-repeat: var(--app-bg-repeat, no-repeat);
+  opacity: var(--app-bg-opacity, 1);
+  filter: blur(var(--app-bg-blur, 0px));
+  transform: scale(1.08);
+  transform-origin: center;
+  transition: opacity var(--motion-slow) var(--ease-out),
+    filter var(--motion-slow) var(--ease-out);
+}
+
+/*
+ * Readability scrim between the background and the UI. Without it a bright or
+ * busy photo would fight with the text even at low opacity.
+ */
+.app-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--scrim);
+}
+
+/* Everything else must sit above the two background layers. */
+.sidebar,
+.chat-view,
+.settings-page {
+  position: relative;
+  z-index: 1;
+}

@@ -1,0 +1,16 @@
+{
+  "name": "whale-talk",
+  "displayName": "鲸语 Whale Talk",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "dev": "cd backend && cargo tauri dev",
+    "build": "cd backend && cargo tauri build",
+    "frontend:dev": "pnpm --dir frontend dev",
+    "frontend:build": "pnpm --dir frontend build",
+    "check": "pnpm --dir frontend tsc --noEmit && cd backend && cargo test --workspace"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": ["esbuild"]
+  }
+}

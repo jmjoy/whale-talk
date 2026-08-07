@@ -60,9 +60,26 @@ export function ChatView() {
   const [draft, setDraft] = useState("");
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [isNearBottom, setIsNearBottom] = useState(true);
+  // Ref mirror of `isNearBottom` so stable observers (scroll / resize) can
+  // read the latest value without re-subscribing.
+  const isNearBottomRef = useRef(true);
   const messagesRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const setNearBottom = (value: boolean) => {
+    isNearBottomRef.current = value;
+    setIsNearBottom(value);
+  };
+
+  /** Jumps the message list straight to the newest message. A direct scrollTop
+   * write is used instead of a smooth scroll: every streaming delta restarts
+   * a smooth animation, which can never catch up with fast output and leaves
+   * the panel looking frozen. */
+  const stickToBottom = () => {
+    const element = messagesRef.current;
+    if (element) element.scrollTop = element.scrollHeight;
+  };
 
   useEffect(() => {
     setTitleDraft(session?.title ?? "");
@@ -73,13 +90,13 @@ export function ChatView() {
 
   // Reopening a chat always starts pinned to the latest message.
   useEffect(() => {
-    setIsNearBottom(true);
+    setNearBottom(true);
   }, [activeSessionId]);
 
   useEffect(() => {
     const element = messagesRef.current;
     if (!element) return;
-    const handleScroll = () => setIsNearBottom(isElementNearBottom(element));
+    const handleScroll = () => setNearBottom(isElementNearBottom(element));
     element.addEventListener("scroll", handleScroll, { passive: true });
     return () => element.removeEventListener("scroll", handleScroll);
   }, []);
@@ -88,14 +105,29 @@ export function ChatView() {
   // near) the bottom, or has not scrolled away from it. Scrolling up to read
   // earlier text is never interrupted by streaming output.
   useEffect(() => {
-    if (isNearBottom) {
-      messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    if (isNearBottomRef.current) {
+      stickToBottom();
     }
-  }, [list, streaming, isNearBottom]);
+  }, [list, streaming]);
+
+  // Layout shifts that grow content without a new `list` reference — the
+  // web-search status bar popping in, or the reply panel suddenly appearing
+  // once reasoning finishes — are caught here and re-pinned to the bottom.
+  useEffect(() => {
+    const element = messagesRef.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => {
+      if (isNearBottomRef.current) {
+        element.scrollTop = element.scrollHeight;
+      }
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-    setIsNearBottom(true);
+    setNearBottom(true);
   };
 
   useEffect(() => {

@@ -84,25 +84,29 @@ export const MessageItem = memo(function MessageItem({
         </details>
       ) : null}
 
-      <div className="message-body">
-        {message.role === "user" ? (
-          <div className="user-text">{message.content}</div>
-        ) : (
-          <Markdown content={message.content} />
-        )}
-        {streaming && !message.content ? <span className="cursor" /> : null}
-        {stopped ? (
-          <div className="message-stopped">
-            <CircleStop size={13} />
-            <span>{t("chat.stopped")}</span>
-          </div>
-        ) : null}
-        {message.status === "error" && message.error ? (
-          <div className="message-error">
-            {t("chat.errorPrefix")}: {message.error}
-          </div>
-        ) : null}
-      </div>
+      {/* While the reasoning block is still streaming and no reply text has
+          arrived yet, keep the reply panel hidden. */
+      !(streaming && message.reasoning && !message.content) ? (
+        <div className="message-body">
+          {message.role === "user" ? (
+            <div className="user-text">{message.content}</div>
+          ) : (
+            <Markdown content={message.content} />
+          )}
+          {streaming && !message.content ? <span className="cursor" /> : null}
+          {stopped ? (
+            <div className="message-stopped">
+              <CircleStop size={13} />
+              <span>{t("chat.stopped")}</span>
+            </div>
+          ) : null}
+          {message.status === "error" && message.error ? (
+            <div className="message-error">
+              {t("chat.errorPrefix")}: {message.error}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {streaming ? null : (
         <div className="message-meta">

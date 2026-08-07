@@ -332,8 +332,6 @@
   padding-top: var(--space-2);
   border-top: 1px dashed var(--border-subtle);
   white-space: pre-wrap;
-  max-height: 260px;
-  overflow-y: auto;
   font-size: var(--font-sm);
   line-height: var(--line-normal);
   color: var(--text-secondary);

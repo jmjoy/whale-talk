@@ -84,10 +84,18 @@ pub struct AppSettings {
     pub collapse_reasoning: String,
     pub pet_x: Option<i64>,
     pub pet_y: Option<i64>,
+    /// Saved main-window geometry, in physical pixels.
+    pub window_x: Option<i64>,
+    pub window_y: Option<i64>,
+    pub window_width: Option<i64>,
+    pub window_height: Option<i64>,
     pub theme: String,
     pub background_preset: String,
     pub background_opacity: i64,
     pub background_blur: i64,
+    /// Base URL of the DeepSeek Responses API, without the `/responses`
+    /// suffix. Empty means the built-in default (`https://api.deepseek.com`).
+    pub api_base_url: String,
     /// Template for the system prompt injected into new sessions. May contain
     /// `$model` and `$date` placeholders. Empty means no system prompt.
     pub system_prompt: String,
@@ -106,10 +114,15 @@ impl Default for AppSettings {
             collapse_reasoning: "collapsed_after_done".into(),
             pet_x: None,
             pet_y: None,
+            window_x: None,
+            window_y: None,
+            window_width: None,
+            window_height: None,
             theme: "system".into(),
             background_preset: "aurora".into(),
             background_opacity: 35,
             background_blur: 12,
+            api_base_url: String::new(),
             system_prompt: String::new(),
             font_family: String::new(),
             font_scale: 100,
@@ -167,26 +180,44 @@ impl Database {
         web_search_enabled: bool,
         system_prompt: &str,
     ) -> Result<Session> {
-        validate_effort(reasoning_effort)?;
+        let session =
+            new_blank_session(model, reasoning_effort, web_search_enabled, system_prompt)?;
         let conn = self.conn.lock().await;
-        let id = Uuid::new_v4().to_string();
-        let now = now_ms();
         conn.execute(
             "INSERT INTO sessions (id, title, web_search_enabled, model, reasoning_effort, system_prompt, created_at, updated_at, last_user_message_at)
              VALUES (?1, '', ?2, ?3, ?4, ?5, ?6, ?6, ?6)",
-            params![id, web_search_enabled as i64, model, reasoning_effort, system_prompt, now],
+            params![
+                session.id,
+                session.web_search_enabled as i64,
+                session.model,
+                session.reasoning_effort,
+                session.system_prompt,
+                session.created_at
+            ],
         )?;
-        Ok(Session {
-            id,
-            title: String::new(),
-            web_search_enabled,
-            model: model.to_string(),
-            reasoning_effort: reasoning_effort.to_string(),
-            system_prompt: system_prompt.to_string(),
-            created_at: now,
-            updated_at: now,
-            last_user_message_at: now,
-        })
+        Ok(session)
+    }
+
+    /// Persists a session that was previously created in memory (e.g. a blank
+    /// "new chat" that only becomes permanent once it has real content).
+    pub async fn insert_session(&self, session: &Session) -> Result<()> {
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "INSERT INTO sessions (id, title, web_search_enabled, model, reasoning_effort, system_prompt, created_at, updated_at, last_user_message_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                session.id,
+                session.title,
+                session.web_search_enabled as i64,
+                session.model,
+                session.reasoning_effort,
+                session.system_prompt,
+                session.created_at,
+                session.updated_at,
+                session.last_user_message_at
+            ],
+        )?;
+        Ok(())
     }
 
     pub async fn delete_session(&self, id: &str) -> Result<()> {
@@ -524,6 +555,18 @@ impl Database {
         if let Some(v) = get_setting(&conn, "pet_y")? {
             settings.pet_y = v.parse().ok();
         }
+        if let Some(v) = get_setting(&conn, "window_x")? {
+            settings.window_x = v.parse().ok();
+        }
+        if let Some(v) = get_setting(&conn, "window_y")? {
+            settings.window_y = v.parse().ok();
+        }
+        if let Some(v) = get_setting(&conn, "window_width")? {
+            settings.window_width = v.parse().ok();
+        }
+        if let Some(v) = get_setting(&conn, "window_height")? {
+            settings.window_height = v.parse().ok();
+        }
         if let Some(v) = get_setting(&conn, "theme")? {
             settings.theme = v;
         }
@@ -543,6 +586,9 @@ impl Database {
         if let Some(v) = get_setting(&conn, "system_prompt")? {
             settings.system_prompt = v;
         }
+        if let Some(v) = get_setting(&conn, "api_base_url")? {
+            settings.api_base_url = v;
+        }
         if let Some(v) = get_setting(&conn, "font_family")? {
             settings.font_family = v;
         }
@@ -556,14 +602,14 @@ impl Database {
 
     pub async fn set_setting(&self, key: &str, value: &str) -> Result<()> {
         match key {
-            "language" | "model" | "system_prompt" | "font_family" => {}
+            "language" | "model" | "system_prompt" | "font_family" | "api_base_url" => {}
             "collapse_reasoning" => {
                 validate_enum(value, &COLLAPSE_REASONING_MODES, "collapse_reasoning")?
             }
-            "pet_x" | "pet_y" => {
+            "pet_x" | "pet_y" | "window_x" | "window_y" | "window_width" | "window_height" => {
                 value
                     .parse::<i64>()
-                    .map_err(|_| Error::InvalidArgument("pet position must be an integer".into()))?;
+                    .map_err(|_| Error::InvalidArgument("window geometry must be an integer".into()))?;
             }
             "theme" => validate_enum(value, &THEMES, "theme")?,
             "background_preset" => {
@@ -584,7 +630,32 @@ impl Database {
     }
 }
 
-fn validate_effort(effort: &str) -> Result<()> {
+/// Builds a blank session without writing it to the database. The caller keeps
+/// it in memory (a "new chat") and decides when it deserves a row: typically
+/// on the first user message.
+pub fn new_blank_session(
+    model: &str,
+    reasoning_effort: &str,
+    web_search_enabled: bool,
+    system_prompt: &str,
+) -> Result<Session> {
+    validate_effort(reasoning_effort)?;
+    let id = Uuid::new_v4().to_string();
+    let now = now_ms();
+    Ok(Session {
+        id,
+        title: String::new(),
+        web_search_enabled,
+        model: model.to_string(),
+        reasoning_effort: reasoning_effort.to_string(),
+        system_prompt: system_prompt.to_string(),
+        created_at: now,
+        updated_at: now,
+        last_user_message_at: now,
+    })
+}
+
+pub fn validate_effort(effort: &str) -> Result<()> {
     if REASONING_EFFORTS.contains(&effort) {
         Ok(())
     } else {
@@ -942,6 +1013,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn blank_session_is_not_persisted_until_inserted() {
+        let (dir, db) = temp_db().await;
+        let blank = new_blank_session("deepseek-v4-flash", "high", true, "").unwrap();
+
+        // A blank "new chat" must not create a database row by itself.
+        assert!(db.list_sessions().await.unwrap().is_empty());
+        assert!(db.get_session(&blank.id).await.unwrap().is_none());
+        assert!(db.get_messages(&blank.id).await.unwrap().is_empty());
+
+        // Once promoted (first message sent), the row appears with its config.
+        db.insert_session(&blank).await.unwrap();
+        let sessions = db.list_sessions().await.unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].id, blank.id);
+        assert_eq!(sessions[0].model, "deepseek-v4-flash");
+        assert!(sessions[0].web_search_enabled);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
     async fn legacy_sessions_table_is_migrated_with_new_columns() {
         let dir = std::env::temp_dir().join(format!("whale-test-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1163,6 +1254,27 @@ mod tests {
     async fn unknown_setting_is_rejected() {
         let (dir, db) = temp_db().await;
         assert!(db.set_setting("wallpaper", "x").await.is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn window_geometry_settings_round_trip() {
+        let (dir, db) = temp_db().await;
+        assert_eq!(db.get_settings().await.unwrap().window_x, None);
+        for (key, value) in [
+            ("window_x", "120"),
+            ("window_y", "80"),
+            ("window_width", "1280"),
+            ("window_height", "800"),
+        ] {
+            db.set_setting(key, value).await.unwrap();
+        }
+        let settings = db.get_settings().await.unwrap();
+        assert_eq!(settings.window_x, Some(120));
+        assert_eq!(settings.window_y, Some(80));
+        assert_eq!(settings.window_width, Some(1280));
+        assert_eq!(settings.window_height, Some(800));
+        assert!(db.set_setting("window_width", "wide").await.is_err());
         std::fs::remove_dir_all(&dir).ok();
     }
 }

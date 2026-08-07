@@ -1,13 +1,17 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{json, Value};
-use tauri::{Manager, PhysicalPosition, State, WindowEvent};
+use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, State, WindowEvent};
 use tokio::task::AbortHandle;
 use whale_core::api::{self, ChatConfig};
 use whale_core::db::{AppSettings, ChatMessage, Database, HistoryEntry, SearchResult, Session};
 use whale_core::{SecretStore, titles};
+
+const APP_ID: &str = "io.github.jmjoy.whale-talk";
 
 #[derive(Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -21,11 +25,267 @@ enum StreamEvent {
     SessionUpdated { session: Session },
 }
 
+/// Last known main-window geometry. Fields are filled in independently by
+/// move/resize events, so each one is optional until both are observed.
+#[derive(Debug, Clone, Copy, Default)]
+struct MainWindowGeometry {
+    x: Option<i32>,
+    y: Option<i32>,
+    width: Option<u32>,
+    height: Option<u32>,
+}
+
+impl MainWindowGeometry {
+    fn complete(self) -> Option<(i32, i32, u32, u32)> {
+        Some((self.x?, self.y?, self.width?, self.height?))
+    }
+}
+
+/// Persists the main window's position and size after the user stops moving
+/// or resizing it. Writes are debounced so dragging/resizing doesn't spam the
+/// database, and the latest value is also flushed on close/quit.
+#[derive(Clone)]
+struct MainWindowGeometrySaver {
+    app: tauri::AppHandle,
+    generation: Arc<AtomicU64>,
+    latest: Arc<Mutex<Option<MainWindowGeometry>>>,
+    /// Set while a saved geometry is being applied at startup. Startup
+    /// move/resize events are cached in `latest` but not written back to the
+    /// database, so they cannot overwrite the restored values.
+    restoring: Arc<AtomicBool>,
+}
+
+impl MainWindowGeometrySaver {
+    fn new(app: tauri::AppHandle) -> Self {
+        Self {
+            app,
+            generation: Arc::new(AtomicU64::new(0)),
+            latest: Arc::new(Mutex::new(None)),
+            restoring: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    fn current(&self) -> MainWindowGeometry {
+        self.latest.lock().unwrap().unwrap_or_default()
+    }
+
+    fn update(&self, geometry: MainWindowGeometry) {
+        *self.latest.lock().unwrap() = Some(geometry);
+        if self.restoring.load(Ordering::Relaxed) {
+            return;
+        }
+        if geometry.complete().is_some() {
+            self.schedule(geometry);
+        }
+    }
+
+    /// Marks the startup restore as in progress so move/resize events fired
+    /// while restoring don't schedule a database write.
+    fn begin_restore(&self) {
+        self.restoring.store(true, Ordering::Relaxed);
+    }
+
+    /// Clears the restore flag after a short grace period, long enough for the
+    /// initial events triggered by `set_size`/`set_position` to settle.
+    fn finish_restore(&self) {
+        let restoring = self.restoring.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            restoring.store(false, Ordering::Relaxed);
+        });
+    }
+
+    fn schedule(&self, geometry: MainWindowGeometry) {
+        let generation = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
+        let app = self.app.clone();
+        let shared_generation = self.generation.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            // Only the last scheduled write survives a burst of events.
+            if shared_generation.load(Ordering::Relaxed) == generation {
+                save_main_window_geometry(&app, geometry).await;
+            }
+        });
+    }
+
+    /// Flushes the most recent geometry synchronously, for paths where the
+    /// debounced task may not get a chance to run (window close, app quit).
+    fn save_latest(&self) {
+        let Some(geometry) = *self.latest.lock().unwrap() else {
+            return;
+        };
+        if geometry.complete().is_none() {
+            return;
+        }
+        let app = self.app.clone();
+        let _ = tauri::async_runtime::block_on(async move {
+            save_main_window_geometry(&app, geometry).await;
+        });
+    }
+}
+
+async fn save_main_window_geometry(app: &tauri::AppHandle, geometry: MainWindowGeometry) {
+    let Some((x, y, width, height)) = geometry.complete() else {
+        return;
+    };
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let db = state.db.clone();
+    let _ = db.set_setting("window_width", &width.to_string()).await;
+    let _ = db.set_setting("window_height", &height.to_string()).await;
+    if position_persistable() {
+        let _ = db.set_setting("window_x", &x.to_string()).await;
+        let _ = db.set_setting("window_y", &y.to_string()).await;
+    }
+}
+
+/// Whether the compositor exposes real global window positions. Wayland
+/// clients cannot read or set them (COSMIC reports 0,0), so persisting x/y is
+/// meaningless there; size is unaffected.
+fn position_persistable() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(backend) = std::env::var("GDK_BACKEND") {
+            // Explicit backend choice wins, e.g. XWayland via GDK_BACKEND=x11.
+            return !backend
+                .split(',')
+                .any(|choice| choice.eq_ignore_ascii_case("wayland"));
+        }
+        if std::env::var_os("WAYLAND_DISPLAY").is_some()
+            || std::env::var("XDG_SESSION_TYPE")
+                .map(|session| session.eq_ignore_ascii_case("wayland"))
+                .unwrap_or(false)
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// Applies the saved geometry on startup, skipping positions that ended up
+/// off-screen (e.g. after a monitor was disconnected).
+fn restore_main_window_geometry(app: &tauri::AppHandle, settings: &AppSettings) {
+    let Some(main) = app.get_webview_window("main") else {
+        return;
+    };
+
+    if let (Some(w), Some(h)) = (settings.window_width, settings.window_height)
+        && (200..=10_000).contains(&w)
+        && (200..=10_000).contains(&h)
+    {
+        let _ = main.set_size(PhysicalSize::new(w as u32, h as u32));
+    }
+
+    if position_persistable()
+        && let (Some(x), Some(y)) = (settings.window_x, settings.window_y)
+    {
+        let x = x as i32;
+        let y = y as i32;
+        let (window_w, window_h) = match (settings.window_width, settings.window_height) {
+            (Some(w), Some(h))
+                if (200..=10_000).contains(&w) && (200..=10_000).contains(&h) =>
+            {
+                (w as i32, h as i32)
+            }
+            _ => {
+                let size = main.inner_size().unwrap_or(PhysicalSize::new(980, 680));
+                (size.width as i32, size.height as i32)
+            }
+        };
+        let on_screen = app.available_monitors().map(|monitors| {
+            monitors.iter().any(|monitor| {
+                let origin = monitor.position();
+                let monitor_size = monitor.size();
+                let left = x.max(origin.x);
+                let right = (x + window_w).min(origin.x + monitor_size.width as i32);
+                let top = y.max(origin.y);
+                let bottom = (y + window_h).min(origin.y + monitor_size.height as i32);
+                right - left >= 100 && bottom - top >= 50
+            })
+        });
+        if on_screen.unwrap_or(true) {
+            let _ = main.set_position(PhysicalPosition::new(x, y));
+        }
+    }
+}
+
+/// Restores the main window's saved geometry once the window is ready, instead
+/// of during `.setup()` where the underlying GTK window isn't realized yet and
+/// size/position calls are silently ignored.
+fn window_geometry_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    tauri::plugin::Builder::new("whale-window-geometry")
+        .on_window_ready(|window| {
+            if window.label() != "main" {
+                return;
+            }
+            let Some(state) = window.app_handle().try_state::<AppState>() else {
+                return;
+            };
+            state.geometry_saver.begin_restore();
+            restore_main_window_geometry(window.app_handle(), &state.settings);
+            state.geometry_saver.finish_restore();
+        })
+        .build()
+}
+
 struct AppState {
     db: Arc<Database>,
     secrets: Arc<SecretStore>,
     http: reqwest::Client,
     generations: GenerationRegistry,
+    geometry_saver: MainWindowGeometrySaver,
+    /// Settings snapshot taken at startup, used by the window-ready restore.
+    settings: AppSettings,
+    /// Blank "new chat" sessions that only exist in memory. They are promoted
+    /// to the database on their first message, and at most one may exist.
+    ephemeral_sessions: Arc<Mutex<HashMap<String, Session>>>,
+}
+
+/// Creates a blank in-memory session, reusing the existing one if present, so
+/// at most one blank session can be open at a time.
+fn create_ephemeral_session(
+    ephemeral: &Mutex<HashMap<String, Session>>,
+    model: &str,
+    reasoning_effort: &str,
+    web_search_enabled: bool,
+    system_prompt: &str,
+) -> Result<Session, String> {
+    let mut map = ephemeral.lock().unwrap();
+    if let Some(existing) = map.values().next() {
+        return Ok(existing.clone());
+    }
+    let session = whale_core::db::new_blank_session(
+        model,
+        reasoning_effort,
+        web_search_enabled,
+        system_prompt,
+    )
+    .map_err(|e| e.to_string())?;
+    map.insert(session.id.clone(), session.clone());
+    Ok(session)
+}
+
+/// Returns a persisted session, promoting an ephemeral blank session to the
+/// database when its first message is about to be stored.
+async fn promote_ephemeral_session(
+    db: &Database,
+    ephemeral: &Mutex<HashMap<String, Session>>,
+    session_id: &str,
+) -> Result<Session, String> {
+    match db.get_session(session_id).await {
+        Ok(Some(session)) => return Ok(session),
+        Ok(None) => {}
+        Err(error) => return Err(error.to_string()),
+    }
+    let session = ephemeral.lock().unwrap().remove(session_id);
+    let Some(session) = session else {
+        return Err("session not found".to_string());
+    };
+    db.insert_session(&session)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(session)
 }
 
 /// Abort handles for in-flight streaming tasks, keyed by session id.
@@ -75,36 +335,209 @@ impl Drop for GenerationGuard<'_> {
     }
 }
 
+#[cfg(target_os = "linux")]
+struct WhaleTray {
+    app: tauri::AppHandle,
+}
+
+#[cfg(target_os = "linux")]
+static TRAY_ICONS: std::sync::OnceLock<Vec<ksni::Icon>> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "linux")]
+fn tray_icon_pixmap() -> &'static [ksni::Icon] {
+    TRAY_ICONS
+        .get_or_init(|| {
+            let Ok(image) = tauri::image::Image::from_bytes(include_bytes!("../icons/128x128.png"))
+            else {
+                return Vec::new();
+            };
+            let rgba = image.rgba();
+            let mut data = Vec::with_capacity(rgba.len());
+            // StatusNotifierItem expects ARGB32 in network byte order:
+            // memory order is A, R, G, B per pixel.
+            for pixel in rgba.chunks_exact(4) {
+                data.extend_from_slice(&[pixel[3], pixel[0], pixel[1], pixel[2]]);
+            }
+            vec![ksni::Icon {
+                width: image.width() as i32,
+                height: image.height() as i32,
+                data,
+            }]
+        })
+        .as_slice()
+}
+
+#[cfg(target_os = "linux")]
+impl ksni::Tray for WhaleTray {
+    fn id(&self) -> String {
+        APP_ID.into()
+    }
+
+    fn title(&self) -> String {
+        "鲸语 Whale Talk".into()
+    }
+
+    fn icon_name(&self) -> String {
+        APP_ID.into()
+    }
+
+    fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+        tray_icon_pixmap().to_vec()
+    }
+
+    fn activate(&mut self, _x: i32, _y: i32) {
+        show_main_window(&self.app);
+    }
+
+    fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
+        use ksni::menu::StandardItem;
+
+        let show = self.app.clone();
+        let settings = self.app.clone();
+        let quit = self.app.clone();
+
+        vec![
+            StandardItem {
+                label: "显示".into(),
+                icon_name: "go-home".into(),
+                activate: Box::new(move |_tray: &mut Self| show_main_window(&show)),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
+                label: "设置".into(),
+                icon_name: "preferences-system".into(),
+                activate: Box::new(move |_tray: &mut Self| {
+                    show_main_window(&settings);
+                    let _ = settings.emit("show-settings", ());
+                }),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
+                label: "退出".into(),
+                icon_name: "application-exit".into(),
+                activate: Box::new(move |_tray: &mut Self| {
+                    if let Some(state) = quit.try_state::<AppState>() {
+                        state.geometry_saver.save_latest();
+                    }
+                    quit.exit(0);
+                }),
+                ..Default::default()
+            }
+            .into(),
+        ]
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(pet) = app.get_webview_window("pet") {
+        let _ = pet.set_always_on_top(true);
+    }
+    let Some(main) = app.get_webview_window("main") else {
+        return;
+    };
+    let _ = main.show();
+    let _ = main.unminimize();
+    let _ = main.set_focus();
+}
+
 fn main() {
+    #[cfg(target_os = "linux")]
+    {
+        // GTK 3 uses prgname as the Wayland app_id and as the X11 WM_CLASS
+        // instance name. Matching it to the identifier lets desktop shells
+        // (GNOME/COSMIC) associate the window with our .desktop file and show
+        // the correct taskbar icon instead of the generic one.
+        gtk::glib::set_prgname(Some(APP_ID));
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(window_geometry_plugin())
         .setup(|app| {
             let data_dir = app.path().app_data_dir()?;
             let db = Database::open(&data_dir.join("whale-talk.db"))?;
             let settings = tauri::async_runtime::block_on(db.get_settings())?;
             let secrets = tauri::async_runtime::block_on(SecretStore::new())?;
 
+            let geometry_saver = MainWindowGeometrySaver::new(app.handle().clone());
+            // Set before the event loop can deliver any move/resize events, so
+            // the initial window map can't schedule a write of the default
+            // geometry. The window-ready callback clears it after restoring.
+            geometry_saver.begin_restore();
+            // Safety net: if the window-ready callback never runs, don't leave
+            // saving disabled for the whole session.
+            let fallback = geometry_saver.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(3_000)).await;
+                fallback.restoring.store(false, Ordering::Relaxed);
+            });
+
             app.manage(AppState {
                 db: Arc::new(db),
                 secrets: Arc::new(secrets),
                 http: reqwest::Client::new(),
                 generations: GenerationRegistry::default(),
+                geometry_saver: geometry_saver.clone(),
+                settings: settings.clone(),
+                ephemeral_sessions: Arc::new(Mutex::new(HashMap::new())),
             });
 
-            if let (Some(x), Some(y)) = (settings.pet_x, settings.pet_y) {
-                if let Some(pet) = app.get_webview_window("pet") {
-                    let _ = pet.set_position(PhysicalPosition::new(x as i32, y as i32));
-                }
+            #[cfg(target_os = "linux")]
+            ksni::TrayService::new(WhaleTray {
+                app: app.handle().clone(),
+            })
+            .spawn();
+
+            if position_persistable()
+                && let (Some(x), Some(y)) = (settings.pet_x, settings.pet_y)
+                && let Some(pet) = app.get_webview_window("pet")
+            {
+                let _ = pet.set_position(PhysicalPosition::new(x as i32, y as i32));
             }
 
             let app_handle = app.handle().clone();
             if let Some(main) = app.get_webview_window("main") {
+                let geometry_saver = geometry_saver.clone();
                 main.on_window_event(move |event| {
-                    if let WindowEvent::CloseRequested { api, .. } = event {
-                        api.prevent_close();
-                        if let Some(win) = app_handle.get_webview_window("main") {
-                            let _ = win.hide();
+                    match event {
+                        WindowEvent::Moved(position) => {
+                            // A maximized window's size/position are the
+                            // monitor's, not the user's chosen geometry, so
+                            // they must not overwrite the saved normal state.
+                            if app_handle
+                                .get_webview_window("main")
+                                .is_some_and(|win| win.is_maximized().unwrap_or(false))
+                            {
+                                return;
+                            }
+                            let mut geometry = geometry_saver.current();
+                            geometry.x = Some(position.x);
+                            geometry.y = Some(position.y);
+                            geometry_saver.update(geometry);
                         }
+                        WindowEvent::Resized(size) => {
+                            if app_handle
+                                .get_webview_window("main")
+                                .is_some_and(|win| win.is_maximized().unwrap_or(false))
+                            {
+                                return;
+                            }
+                            let mut geometry = geometry_saver.current();
+                            geometry.width = Some(size.width);
+                            geometry.height = Some(size.height);
+                            geometry_saver.update(geometry);
+                        }
+                        WindowEvent::CloseRequested { api, .. } => {
+                            api.prevent_close();
+                            geometry_saver.save_latest();
+                            if let Some(win) = app_handle.get_webview_window("main") {
+                                let _ = win.hide();
+                            }
+                        }
+                        _ => {}
                     }
                 });
             }
@@ -114,6 +547,9 @@ fn main() {
                 let _ = pet.set_always_on_top(true);
                 pet.on_window_event(move |event| {
                     if let WindowEvent::Moved(position) = event {
+                        if !position_persistable() {
+                            return;
+                        }
                         let app = app_handle.clone();
                         let x = position.x;
                         let y = position.y;
@@ -173,20 +609,15 @@ async fn create_session(
 ) -> Result<Session, String> {
     let model = model.unwrap_or_else(|| "deepseek-v4-flash".into());
     let effort = reasoning_effort.unwrap_or_else(|| "high".into());
-    state
-        .db
-        .create_session(
-            &model,
-            &effort,
-            web_search_enabled.unwrap_or(false),
-            system_prompt.as_deref().unwrap_or(""),
-        )
-        .await
-        .map_err(|e| e.to_string())
+    let web = web_search_enabled.unwrap_or(false);
+    let prompt = system_prompt.unwrap_or_default();
+
+    create_ephemeral_session(&state.ephemeral_sessions, &model, &effort, web, &prompt)
 }
 
 #[tauri::command]
 async fn delete_session(state: State<'_, AppState>, session_id: String) -> Result<(), String> {
+    state.ephemeral_sessions.lock().unwrap().remove(&session_id);
     state
         .db
         .delete_session(&session_id)
@@ -200,6 +631,13 @@ async fn rename_session(
     session_id: String,
     title: String,
 ) -> Result<Session, String> {
+    {
+        let mut ephemeral = state.ephemeral_sessions.lock().unwrap();
+        if let Some(session) = ephemeral.get_mut(&session_id) {
+            session.title = title.trim().to_string();
+            return Ok(session.clone());
+        }
+    }
     state
         .db
         .rename_session(&session_id, title.trim())
@@ -221,6 +659,22 @@ async fn update_session_config(
     reasoning_effort: Option<String>,
     web_search_enabled: Option<bool>,
 ) -> Result<Session, String> {
+    {
+        let mut ephemeral = state.ephemeral_sessions.lock().unwrap();
+        if let Some(session) = ephemeral.get_mut(&session_id) {
+            if let Some(model) = model.as_deref() {
+                session.model = model.to_string();
+            }
+            if let Some(effort) = reasoning_effort.as_deref() {
+                whale_core::db::validate_effort(effort).map_err(|e| e.to_string())?;
+                session.reasoning_effort = effort.to_string();
+            }
+            if let Some(web) = web_search_enabled {
+                session.web_search_enabled = web;
+            }
+            return Ok(session.clone());
+        }
+    }
     state
         .db
         .update_session_config(
@@ -263,20 +717,36 @@ async fn summarize_title(
     session_id: String,
     language: String,
 ) -> Result<Session, String> {
-    let session = state
-        .db
-        .get_session(&session_id)
-        .await
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "session not found".to_string())?;
+    let session = match state.db.get_session(&session_id).await {
+        Ok(Some(session)) => session,
+        Ok(None) => state
+            .ephemeral_sessions
+            .lock()
+            .unwrap()
+            .get(&session_id)
+            .cloned()
+            .ok_or_else(|| "session not found".to_string())?,
+        Err(error) => return Err(error.to_string()),
+    };
     let history = state
         .db
         .get_input_history(&session_id)
         .await
         .map_err(|e| e.to_string())?;
+    // A blank session has nothing to summarize yet.
+    if history.is_empty() {
+        return Ok(session);
+    }
+    let api_base_url = state
+        .db
+        .get_settings()
+        .await
+        .map_err(|e| e.to_string())?
+        .api_base_url;
     let title = titles::summarize(
         &state.http,
         &state.secrets,
+        &api_base_url,
         &session.model,
         &language,
         &history,
@@ -317,13 +787,15 @@ async fn send_message(
         .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "no api key configured".to_string())?;
-
-    let session = state
+    let api_base_url = state
         .db
-        .get_session(&session_id)
+        .get_settings()
         .await
         .map_err(|e| e.to_string())?
-        .ok_or_else(|| "session not found".to_string())?;
+        .api_base_url;
+
+    let session =
+        promote_ephemeral_session(&state.db, &state.ephemeral_sessions, &session_id).await?;
     let should_auto_title = session.title.is_empty();
 
     let user_message = state
@@ -364,10 +836,12 @@ async fn send_message(
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let client = state.http.clone();
     let key = api_key.clone();
+    let base_url_for_task = api_base_url.clone();
     let config_for_task = config.clone();
     let input_for_task = input.clone();
     let stream_task = tokio::spawn(async move {
-        api::stream_chat(&client, &key, &config_for_task, &input_for_task, tx).await
+        api::stream_chat(&client, &key, &base_url_for_task, &config_for_task, &input_for_task, tx)
+            .await
     });
     // Dropped on every exit path, so a finished stream never leaves a stale
     // abort handle behind.
@@ -461,6 +935,7 @@ async fn send_message(
         if let Ok(title) = titles::summarize(
             &state.http,
             &state.secrets,
+            &api_base_url,
             &session.model,
             &language,
             &state
@@ -679,6 +1154,9 @@ async fn stop_generation(state: State<'_, AppState>, session_id: String) -> Resu
 
 #[tauri::command]
 fn quit_app(app: tauri::AppHandle) {
+    if let Some(state) = app.try_state::<AppState>() {
+        state.geometry_saver.save_latest();
+    }
     app.exit(0);
 }
 
@@ -726,5 +1204,52 @@ mod tests {
     async fn take_on_unknown_session_is_none() {
         let registry = GenerationRegistry::default();
         assert!(registry.take("missing").is_none());
+    }
+
+    #[tokio::test]
+    async fn only_one_blank_session_and_it_is_promoted_on_first_message() {
+        let dir = std::env::temp_dir().join(format!(
+            "whale-talk-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let db = Database::open(&dir.join("test.db")).unwrap();
+        let ephemeral = Mutex::new(HashMap::new());
+
+        // "New chat" keeps the session in memory only.
+        let first =
+            create_ephemeral_session(&ephemeral, "deepseek-v4-flash", "high", false, "").unwrap();
+        assert!(db.list_sessions().await.unwrap().is_empty());
+
+        // A second click reuses the same blank session instead of stacking one.
+        let second =
+            create_ephemeral_session(&ephemeral, "deepseek-v4-flash", "high", false, "").unwrap();
+        assert_eq!(first.id, second.id);
+        assert_eq!(ephemeral.lock().unwrap().len(), 1);
+
+        // The first message promotes it to the database and frees the slot.
+        let promoted = promote_ephemeral_session(&db, &ephemeral, &first.id)
+            .await
+            .unwrap();
+        assert_eq!(promoted.id, first.id);
+        assert_eq!(db.list_sessions().await.unwrap().len(), 1);
+        assert!(ephemeral.lock().unwrap().is_empty());
+
+        // Only now can a fresh blank session be created.
+        let third =
+            create_ephemeral_session(&ephemeral, "deepseek-v4-flash", "high", false, "").unwrap();
+        assert_ne!(third.id, first.id);
+
+        // Unknown ids are rejected.
+        assert!(
+            promote_ephemeral_session(&db, &ephemeral, "missing")
+                .await
+                .is_err()
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

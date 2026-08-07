@@ -17,6 +17,7 @@ import {
 import { useAppStore } from "../stores/AppStore";
 import { MODEL_OPTIONS, REASONING_EFFORTS, type ReasoningEffort } from "../types";
 import { MessageItem } from "./MessageItem";
+import { Select } from "./Select";
 
 const EFFORT_KEYS: Record<ReasoningEffort, string> = {
   none: "chat.effortNone",
@@ -268,37 +269,28 @@ export function ChatView() {
           <div className="composer-controls">
             <label className="composer-control">
               <Cpu size={13} />
-              <select
+              <Select
                 value={session.model}
+                options={MODEL_OPTIONS.map((model) => ({ value: model, label: model }))}
                 aria-label={t("chat.model")}
-                onChange={(event) =>
-                  void updateSessionConfig(session.id, { model: event.target.value })
-                }
-              >
-                {MODEL_OPTIONS.map((model) => (
-                  <option key={model} value={model}>
-                    {model}
-                  </option>
-                ))}
-              </select>
+                onChange={(model) => void updateSessionConfig(session.id, { model })}
+              />
             </label>
             <label className="composer-control">
               <Gauge size={13} />
-              <select
+              <Select
                 value={session.reasoning_effort}
+                options={REASONING_EFFORTS.map((effort) => ({
+                  value: effort,
+                  label: `${t("chat.reasoningEffort")}: ${t(EFFORT_KEYS[effort])}`,
+                }))}
                 aria-label={t("chat.reasoningEffort")}
-                onChange={(event) =>
+                onChange={(effort) =>
                   void updateSessionConfig(session.id, {
-                    reasoningEffort: event.target.value as ReasoningEffort,
+                    reasoningEffort: effort,
                   })
                 }
-              >
-                {REASONING_EFFORTS.map((effort) => (
-                  <option key={effort} value={effort}>
-                    {t("chat.reasoningEffort")}: {t(EFFORT_KEYS[effort])}
-                  </option>
-                ))}
-              </select>
+              />
             </label>
             <label
               className={`composer-check ${session.web_search_enabled ? "is-on" : ""}`}

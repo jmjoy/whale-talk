@@ -4,3 +4,18 @@ dist/
 frontend/dist/
 *.log
 .DS_Store
+
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+.zcode

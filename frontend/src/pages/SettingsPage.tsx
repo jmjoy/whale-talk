@@ -17,6 +17,7 @@ import {
 import { quitApp } from "../lib/api";
 import { BACKGROUND_PRESET_GRADIENTS } from "../lib/background";
 import { useAppStore } from "../stores/AppStore";
+import { Select } from "../components/Select";
 import {
   BACKGROUND_BLUR_MAX,
   BACKGROUND_PRESETS,
@@ -68,6 +69,7 @@ export function SettingsPage({ onBack }: { onBack: () => void }) {
     () => settings.system_prompt || defaultSystemPrompt,
   );
   const [fontFamilyDraft, setFontFamilyDraft] = useState(settings.font_family);
+  const [apiBaseUrlDraft, setApiBaseUrlDraft] = useState(settings.api_base_url);
 
   useEffect(() => {
     setSystemPromptDraft(settings.system_prompt || defaultSystemPrompt);
@@ -76,6 +78,10 @@ export function SettingsPage({ onBack }: { onBack: () => void }) {
   useEffect(() => {
     setFontFamilyDraft(settings.font_family);
   }, [settings.font_family]);
+
+  useEffect(() => {
+    setApiBaseUrlDraft(settings.api_base_url);
+  }, [settings.api_base_url]);
 
   const handleSaveKey = async () => {
     if (!apiKey.trim()) return;
@@ -104,6 +110,15 @@ export function SettingsPage({ onBack }: { onBack: () => void }) {
     }
   };
 
+  const commitApiBaseUrl = () => {
+    const trimmed = apiBaseUrlDraft.trim();
+    if (trimmed !== settings.api_base_url) {
+      void saveSetting("api_base_url", trimmed);
+      setSavedMessage(t("settings.apiBaseUrlSaved"));
+      window.setTimeout(() => setSavedMessage(null), 2500);
+    }
+  };
+
   return (
     <main className="settings-page">
       <div className="settings-inner">
@@ -118,45 +133,69 @@ export function SettingsPage({ onBack }: { onBack: () => void }) {
         <section className="settings-section">
           <h2>
             <KeyRound size={16} />
-            {t("settings.apiKey")}
+            {t("settings.api")}
           </h2>
           {apiKeyError ? <div className="settings-error">{apiKeyError}</div> : null}
-          <div className="api-key-status">
-            {apiKeyStatus ? t("settings.apiKeySaved") : t("settings.apiKeyNotSet")}
+
+          <div className="settings-row settings-row-stack">
+            <span className="settings-row-label">
+              <span>{t("settings.apiBaseUrl")}</span>
+              <span className="settings-row-hint">{t("settings.apiBaseUrlHint")}</span>
+            </span>
+            <input
+              type="text"
+              className="font-family-input"
+              value={apiBaseUrlDraft}
+              placeholder={t("settings.apiBaseUrlPlaceholder")}
+              aria-label={t("settings.apiBaseUrl")}
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(event) => setApiBaseUrlDraft(event.target.value)}
+              onBlur={commitApiBaseUrl}
+            />
           </div>
-          <div className="api-key-row">
-            <div className="api-key-field">
-              <input
-                type={revealKey ? "text" : "password"}
-                value={apiKey}
-                placeholder={t("settings.apiKeyPlaceholder")}
-                autoComplete="off"
-                spellCheck={false}
-                onChange={(event) => setApiKey(event.target.value)}
-              />
+
+          <div className="settings-row settings-row-stack">
+            <span className="settings-row-label">
+              <span>{t("settings.apiKey")}</span>
+            </span>
+            <div className="api-key-status">
+              {apiKeyStatus ? t("settings.apiKeySaved") : t("settings.apiKeyNotSet")}
+            </div>
+            <div className="api-key-row">
+              <div className="api-key-field">
+                <input
+                  type={revealKey ? "text" : "password"}
+                  value={apiKey}
+                  placeholder={t("settings.apiKeyPlaceholder")}
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={(event) => setApiKey(event.target.value)}
+                />
+                <button
+                  type="button"
+                  className="api-key-reveal"
+                  title={revealKey ? t("settings.hideApiKey") : t("settings.showApiKey")}
+                  aria-label={revealKey ? t("settings.hideApiKey") : t("settings.showApiKey")}
+                  onClick={() => setRevealKey((value) => !value)}
+                >
+                  {revealKey ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+              </div>
               <button
-                type="button"
-                className="api-key-reveal"
-                title={revealKey ? t("settings.hideApiKey") : t("settings.showApiKey")}
-                aria-label={revealKey ? t("settings.hideApiKey") : t("settings.showApiKey")}
-                onClick={() => setRevealKey((value) => !value)}
+                className="button is-primary"
+                onClick={() => void handleSaveKey()}
+                disabled={!apiKey.trim()}
               >
-                {revealKey ? <EyeOff size={15} /> : <Eye size={15} />}
+                {t("settings.saveApiKey")}
+              </button>
+              <button className="button is-danger" onClick={() => void removeApiKey()}>
+                <Trash2 size={15} />
+                {t("settings.clearApiKey")}
               </button>
             </div>
-            <button
-              className="button is-primary"
-              onClick={() => void handleSaveKey()}
-              disabled={!apiKey.trim()}
-            >
-              {t("settings.saveApiKey")}
-            </button>
-            <button className="button is-danger" onClick={() => void removeApiKey()}>
-              <Trash2 size={15} />
-              {t("settings.clearApiKey")}
-            </button>
+            {savedMessage ? <div className="settings-ok">{savedMessage}</div> : null}
           </div>
-          {savedMessage ? <div className="settings-ok">{savedMessage}</div> : null}
         </section>
 
         <section className="settings-section">
@@ -170,18 +209,15 @@ export function SettingsPage({ onBack }: { onBack: () => void }) {
               <span className="settings-row-hint">{t("settings.themeHint")}</span>
             </span>
             <div className="settings-row-control">
-              <select
-                className="select"
+              <Select
                 value={settings.theme}
+                options={THEME_PREFERENCES.map((theme) => ({
+                  value: theme,
+                  label: t(THEME_LABELS[theme]),
+                }))}
                 aria-label={t("settings.theme")}
-                onChange={(event) => void saveSetting("theme", event.target.value)}
-              >
-                {THEME_PREFERENCES.map((theme) => (
-                  <option key={theme} value={theme}>
-                    {t(THEME_LABELS[theme])}
-                  </option>
-                ))}
-              </select>
+                onChange={(theme) => void saveSetting("theme", theme)}
+              />
             </div>
           </div>
 
@@ -269,16 +305,16 @@ export function SettingsPage({ onBack }: { onBack: () => void }) {
               <span>{t("settings.language")}</span>
             </span>
             <div className="settings-row-control">
-              <select
-                className="select"
+              <Select
                 value={settings.language}
+                options={[
+                  { value: "auto", label: t("settings.languageAuto") },
+                  { value: "zh-CN", label: t("settings.languageZh") },
+                  { value: "en", label: t("settings.languageEn") },
+                ]}
                 aria-label={t("settings.language")}
-                onChange={(event) => void saveSetting("language", event.target.value)}
-              >
-                <option value="auto">{t("settings.languageAuto")}</option>
-                <option value="zh-CN">{t("settings.languageZh")}</option>
-                <option value="en">{t("settings.languageEn")}</option>
-              </select>
+                onChange={(language) => void saveSetting("language", language)}
+              />
             </div>
           </div>
           <div className="settings-row">
@@ -287,18 +323,15 @@ export function SettingsPage({ onBack }: { onBack: () => void }) {
               <span className="settings-row-hint">{t("settings.collapseReasoningHint")}</span>
             </span>
             <div className="settings-row-control">
-              <select
-                className="select"
+              <Select
                 value={settings.collapse_reasoning}
+                options={COLLAPSE_REASONING_MODES.map((mode) => ({
+                  value: mode,
+                  label: t(COLLAPSE_REASONING_LABELS[mode]),
+                }))}
                 aria-label={t("settings.collapseReasoning")}
-                onChange={(event) => void saveSetting("collapse_reasoning", event.target.value)}
-              >
-                {COLLAPSE_REASONING_MODES.map((mode) => (
-                  <option key={mode} value={mode}>
-                    {t(COLLAPSE_REASONING_LABELS[mode])}
-                  </option>
-                ))}
-              </select>
+                onChange={(mode) => void saveSetting("collapse_reasoning", mode)}
+              />
             </div>
           </div>
 

@@ -38,6 +38,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   background_preset: "aurora",
   background_opacity: 35,
   background_blur: 12,
+  api_base_url: "",
   system_prompt: "",
   font_family: "",
   font_scale: 100,
@@ -215,9 +216,11 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         active?.model ?? settings.model,
       ),
     });
-    setSessions((prev) => [session, ...prev]);
+    // The backend reuses the existing blank session, so don't add a duplicate
+    // entry when "new chat" is clicked while one is already open.
+    setSessions((prev) => (prev.some((s) => s.id === session.id) ? prev : [session, ...prev]));
     setActiveSessionId(session.id);
-    setMessages((prev) => ({ ...prev, [session.id]: [] }));
+    setMessages((prev) => (prev[session.id] ? prev : { ...prev, [session.id]: [] }));
     setFocusTarget(null);
   }, [sessions, activeSessionId, settings.model, settings.system_prompt]);
 

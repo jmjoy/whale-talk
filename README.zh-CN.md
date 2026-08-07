@@ -2,6 +2,10 @@
 
 鲸语 Whale Talk 是一个基于 **Tauri 2** 与 **React** 的极简桌面聊天应用，使用 [DeepSeek Responses API](https://api-docs.deepseek.com/zh-cn/guides/responses_api/)。重点使用 DeepSeek 服务端提供的 `web_search` 工具，支持流式输出与桌面宠物。第一版仅支持 Linux。
 
+> **⚠️ 100% Vibe Coded**
+>
+> 本项目 100% 由 vibe coding（AI 辅助编程）生成。
+
 ## 功能
 
 - DeepSeek Responses API 流式输出（SSE），Markdown 动态渲染
@@ -59,6 +63,8 @@ whale-talk/
 pnpm install
 pnpm dev
 ```
+
+`pnpm dev` 会自动安装用户级桌面入口（`~/.local/share/applications/io.github.jmjoy.whale-talk.desktop`），Wayland 任务栏（GNOME/COSMIC）才能把窗口匹配到应用图标。如果直接执行 `cd backend && cargo tauri dev`，请先在仓库根目录运行一次 `node scripts/setup-linux-icon.mjs`。
 
 启动后仅显示主窗口（桌面宠物当前已暂时禁用）。进入**设置**保存 DeepSeek API Key，然后新建会话即可开始聊天。
 

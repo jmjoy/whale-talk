@@ -210,26 +210,6 @@
   border-color: var(--danger);
 }
 
-/* Select */
-.select {
-  padding: 7px var(--space-3);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--surface-3);
-  color: var(--text-primary);
-  cursor: pointer;
-  transition: border-color var(--motion-fast) var(--ease-out);
-}
-
-.select:hover {
-  border-color: var(--border-strong);
-}
-
-.select:focus {
-  outline: none;
-  border-color: var(--accent);
-}
-
 /* Switch */
 .switch {
   position: relative;

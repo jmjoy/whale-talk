@@ -4,7 +4,7 @@ members = ["backend", "backend/crates/whale-core"]
 
 [workspace.package]
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 license = "MIT"
 repository = "https://example.invalid/whale-talk"
 
@@ -24,3 +24,4 @@ futures-util = "0.3"
 thiserror = "2"
 cairo-rs = "0.18"
 gtk = "0.18"
+ksni = "0.2.2"

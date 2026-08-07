@@ -4,7 +4,7 @@
   "private": true,
   "version": "0.1.0",
   "scripts": {
-    "dev": "cd backend && cargo tauri dev",
+    "dev": "node scripts/setup-linux-icon.mjs && cd backend && cargo tauri dev",
     "build": "cd backend && cargo tauri build",
     "frontend:dev": "pnpm --dir frontend dev",
     "frontend:build": "pnpm --dir frontend build",

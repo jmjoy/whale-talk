@@ -81,6 +81,9 @@ export interface AppSettings {
   background_preset: BackgroundPreset;
   background_opacity: number;
   background_blur: number;
+  /** Base URL of the DeepSeek Responses API, without the `/responses`
+   * suffix. Empty means the built-in default (`https://api.deepseek.com`). */
+  api_base_url: string;
   /** Template for the system prompt injected into new sessions. May contain
    * `$model` and `$date` placeholders. Empty means no system prompt. */
   system_prompt: string;

@@ -23,6 +23,7 @@ pub fn build_sample(history: &[HistoryEntry]) -> String {
 pub async fn summarize(
     client: &reqwest::Client,
     secrets: &SecretStore,
+    base_url: &str,
     model: &str,
     language: &str,
     history: &[HistoryEntry],
@@ -35,5 +36,5 @@ pub async fn summarize(
     if sample.trim().is_empty() {
         return Ok(String::new());
     }
-    api::summarize_title(client, &key, model, language, &sample).await
+    api::summarize_title(client, &key, base_url, model, language, &sample).await
 }

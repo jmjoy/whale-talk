@@ -33,9 +33,14 @@
     "category": "Utility",
     "shortDescription": "Minimal DeepSeek Responses API desktop chat",
     "longDescription": "A minimal Tauri 2 desktop chat app powered by the DeepSeek Responses API with web search, sessions, and a desktop pet.",
+    "linux": {
+      "deb": {
+        "desktopTemplate": "templates/whale-talk.desktop"
+      }
+    },
     "icon": [
-      "icons/32x32.png",
       "icons/128x128.png",
+      "icons/32x32.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico",

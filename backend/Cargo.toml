@@ -9,7 +9,7 @@ description = "鲸语 Whale Talk - a minimal DeepSeek Responses API desktop chat
 tauri-build = { workspace = true }
 
 [dependencies]
-tauri = { workspace = true }
+tauri = { workspace = true, features = ["image-png"] }
 tauri-plugin-clipboard-manager = { workspace = true }
 whale-core = { path = "crates/whale-core" }
 serde = { workspace = true }
@@ -22,3 +22,4 @@ sys-locale = "0.3"
 [target.'cfg(target_os = "linux")'.dependencies]
 cairo-rs = { workspace = true }
 gtk = { workspace = true }
+ksni = { workspace = true }

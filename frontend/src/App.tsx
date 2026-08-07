@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 
 import { ChatView } from "./components/ChatView";
 import { Sidebar } from "./components/Sidebar";
@@ -9,6 +10,16 @@ import { AppStoreProvider, useAppStore } from "./stores/AppStore";
 function Shell() {
   const [view, setView] = useState<"chat" | "settings">("chat");
   const { settings } = useAppStore();
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void listen("show-settings", () => setView("settings"))
+      .then((stop) => {
+        unlisten = stop;
+      })
+      .catch(() => {});
+    return () => unlisten?.();
+  }, []);
 
   const backgroundStyle = buildBackgroundStyle(settings);
 

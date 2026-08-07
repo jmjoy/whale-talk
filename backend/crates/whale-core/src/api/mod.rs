@@ -6,6 +6,18 @@ use crate::{Error, Result};
 
 pub const DEEPSEEK_RESPONSES_URL: &str = "https://api.deepseek.com/responses";
 
+/// Builds the `/responses` endpoint from a configurable base URL. An empty or
+/// whitespace-only `base_url` falls back to `DEEPSEEK_RESPONSES_URL`. A
+/// trailing slash is trimmed so `https://api.deepseek.com/` and
+/// `https://api.deepseek.com` behave identically.
+pub fn responses_url(base_url: &str) -> String {
+    let trimmed = base_url.trim();
+    if trimmed.is_empty() {
+        return DEEPSEEK_RESPONSES_URL.to_string();
+    }
+    format!("{}/responses", trimmed.trim_end_matches('/'))
+}
+
 #[derive(Debug, Clone)]
 pub struct ChatConfig {
     pub model: String,
@@ -46,13 +58,15 @@ pub fn build_chat_request(config: &ChatConfig, input: &[Value]) -> Value {
 pub async fn stream_chat(
     client: &reqwest::Client,
     api_key: &str,
+    base_url: &str,
     config: &ChatConfig,
     input: &[Value],
     tx: UnboundedSender<ApiEvent>,
 ) -> Result<()> {
     let body = build_chat_request(config, input);
+    let url = responses_url(base_url);
     let mut response = client
-        .post(DEEPSEEK_RESPONSES_URL)
+        .post(&url)
         .bearer_auth(api_key)
         .json(&body)
         .send()
@@ -73,7 +87,7 @@ pub async fn stream_chat(
             .collect();
         let retry_body = build_chat_request(config, &filtered);
         response = client
-            .post(DEEPSEEK_RESPONSES_URL)
+            .post(&url)
             .bearer_auth(api_key)
             .json(&retry_body)
             .send()
@@ -191,6 +205,7 @@ fn extract_error(value: &Value) -> String {
 pub async fn summarize_title(
     client: &reqwest::Client,
     api_key: &str,
+    base_url: &str,
     model: &str,
     language: &str,
     sample: &str,
@@ -212,7 +227,7 @@ pub async fn summarize_title(
         "stream": false
     });
     let response = client
-        .post(DEEPSEEK_RESPONSES_URL)
+        .post(responses_url(base_url))
         .bearer_auth(api_key)
         .json(&body)
         .send()
@@ -400,5 +415,29 @@ mod tests {
     fn title_cleaning() {
         assert_eq!(clean_title("\"Hello World\""), "Hello World");
         assert_eq!(clean_title("```\n标题\n```"), "标题");
+    }
+
+    #[test]
+    fn responses_url_joins_base_and_endpoint() {
+        assert_eq!(
+            responses_url(""),
+            "https://api.deepseek.com/responses"
+        );
+        assert_eq!(
+            responses_url("  "),
+            "https://api.deepseek.com/responses"
+        );
+        assert_eq!(
+            responses_url("https://api.deepseek.com"),
+            "https://api.deepseek.com/responses"
+        );
+        assert_eq!(
+            responses_url("https://api.deepseek.com/"),
+            "https://api.deepseek.com/responses"
+        );
+        assert_eq!(
+            responses_url("https://relay.example.com/v1"),
+            "https://relay.example.com/v1/responses"
+        );
     }
 }

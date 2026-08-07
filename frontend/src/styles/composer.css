@@ -153,19 +153,6 @@
   flex: none;
 }
 
-.composer-control select {
-  border: 0;
-  background: transparent;
-  color: var(--text-primary);
-  font-size: var(--font-sm);
-  padding: 0 var(--space-1) 0 0;
-  cursor: pointer;
-}
-
-.composer-control select:focus {
-  outline: none;
-}
-
 .composer-check {
   cursor: pointer;
   user-select: none;

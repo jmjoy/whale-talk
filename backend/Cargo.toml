@@ -3,6 +3,7 @@ name = "whale-talk"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 description = "鲸语 Whale Talk - a minimal DeepSeek Responses API desktop chat app"
 
 [build-dependencies]

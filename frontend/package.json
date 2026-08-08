@@ -3,6 +3,15 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "license": "MulanPSL-2.0",
+  "homepage": "https://github.com/jmjoy/whale-talk",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jmjoy/whale-talk.git"
+  },
+  "bugs": {
+    "url": "https://github.com/jmjoy/whale-talk/issues"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

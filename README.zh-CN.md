@@ -2,6 +2,8 @@
 
 鲸语 Whale Talk 是一个基于 **Tauri 2** 与 **React** 的极简桌面聊天应用，使用 [DeepSeek Responses API](https://api-docs.deepseek.com/zh-cn/guides/responses_api/)。重点使用 DeepSeek 服务端提供的 `web_search` 工具，支持流式输出与桌面宠物。第一版仅支持 Linux。
 
+**仓库**：<https://github.com/jmjoy/whale-talk>
+
 > **⚠️ 100% Vibe Coded**
 >
 > 本项目 100% 由 vibe coding（AI 辅助编程）生成。
@@ -132,4 +134,4 @@ cargo tauri build   # 生成 deb / AppImage
 
 ## 许可证
 
-MIT
+[Mulan PSL v2](http://license.coscl.org.cn/MulanPSL2)（木兰宽松许可证，第 2 版）。完整许可证文本见 [LICENSE](LICENSE)。

@@ -5,8 +5,8 @@ members = ["backend", "backend/crates/whale-core"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-license = "MIT"
-repository = "https://example.invalid/whale-talk"
+license = "MulanPSL-2.0"
+repository = "https://github.com/jmjoy/whale-talk"
 
 [workspace.dependencies]
 tauri = { version = "2" }

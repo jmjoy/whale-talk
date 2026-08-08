@@ -29,6 +29,10 @@ enum StreamEvent {
     Done { message: ChatMessage },
     Error { message_id: String, message: String },
     SessionUpdated { session: Session },
+    /// Emitted after a user message was edited: everything after that message
+    /// (inclusive of the old reply) has been discarded from the database, so
+    /// the frontend should truncate its list at that message.
+    MessagesTruncated { after_message_id: String },
 }
 
 /// Last known main-window geometry. Fields are filled in independently by
@@ -124,7 +128,7 @@ impl MainWindowGeometrySaver {
             return;
         }
         let app = self.app.clone();
-        let _ = tauri::async_runtime::block_on(async move {
+        tauri::async_runtime::block_on(async move {
             save_main_window_geometry(&app, geometry).await;
         });
     }
@@ -484,15 +488,17 @@ fn toggle_pet_from_tray(app: &tauri::AppHandle) {
     };
     let next = !state.pet_enabled.load(Ordering::Relaxed);
     state.pet_enabled.store(next, Ordering::Relaxed);
-    let _ = state
-        .db
-        .set_setting("pet_enabled", if next { "true" } else { "false" });
+    drop(
+        state
+            .db
+            .set_setting("pet_enabled", if next { "true" } else { "false" }),
+    );
     if next {
         let settings = tauri::async_runtime::block_on(state.db.get_settings());
-        if let Ok(settings) = settings {
-            if let Err(error) = ensure_pet_window(app, &settings) {
-                eprintln!("[tray] failed to create pet window: {error}");
-            }
+        if let Ok(settings) = settings
+            && let Err(error) = ensure_pet_window(app, &settings)
+        {
+            eprintln!("[tray] failed to create pet window: {error}");
         }
     } else if let Some(pet) = app.get_webview_window("pet") {
         let _ = pet.destroy();
@@ -678,6 +684,7 @@ fn main() {
             search,
             summarize_title,
             send_message,
+            edit_message,
             stop_generation,
             get_settings,
             set_setting,
@@ -937,21 +944,67 @@ async fn send_message(
         },
     };
 
+    run_stream_pipeline(
+        &state,
+        StreamPipeline {
+            session_id,
+            assistant,
+            api_key,
+            api_base_url,
+            config,
+            input,
+            language,
+            should_auto_title,
+        },
+        &on_event,
+    )
+    .await
+}
+
+/// Everything `run_stream_pipeline` needs to run one streamed generation and
+/// persist its outcome. Bundled into one value to keep the call sites tidy.
+struct StreamPipeline {
+    session_id: String,
+    assistant: whale_core::db::ChatMessage,
+    api_key: String,
+    api_base_url: String,
+    config: ChatConfig,
+    input: Vec<Value>,
+    language: String,
+    should_auto_title: bool,
+}
+
+/// Runs the streamed chat generation for `assistant` and persists its
+/// outcome, forwarding deltas to the frontend. Returns `Ok(())` whether the
+/// stream finished normally, was stopped, or failed (failures are persisted
+/// and reported as a `StreamEvent::Error`); only infrastructure errors bubble
+/// up. Shared by `send_message` and `edit_message`.
+async fn run_stream_pipeline(
+    state: &AppState,
+    params: StreamPipeline,
+    on_event: &tauri::ipc::Channel<StreamEvent>,
+) -> Result<(), String> {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let client = state.http.clone();
-    let key = api_key.clone();
-    let base_url_for_task = api_base_url.clone();
-    let config_for_task = config.clone();
-    let input_for_task = input.clone();
+    let key = params.api_key.clone();
+    let base_url_for_task = params.api_base_url.clone();
+    let config_for_task = params.config.clone();
     let stream_task = tokio::spawn(async move {
-        api::stream_chat(&client, &key, &base_url_for_task, &config_for_task, &input_for_task, tx)
-            .await
+        api::stream_chat(
+            &client,
+            &key,
+            &base_url_for_task,
+            &config_for_task,
+            &params.input,
+            tx,
+        )
+        .await
     });
     // Dropped on every exit path, so a finished stream never leaves a stale
     // abort handle behind.
     let _generation = state
         .generations
-        .register(&session_id, stream_task.abort_handle());
+        .register(&params.session_id, stream_task.abort_handle());
 
     let mut content = String::new();
     let mut reasoning = String::new();
@@ -964,14 +1017,14 @@ async fn send_message(
             api::ApiEvent::ReasoningDelta(delta) => {
                 reasoning.push_str(&delta);
                 let _ = on_event.send(StreamEvent::ReasoningDelta {
-                    message_id: assistant.id.clone(),
+                    message_id: params.assistant.id.clone(),
                     delta,
                 });
             }
             api::ApiEvent::TextDelta(delta) => {
                 content.push_str(&delta);
                 let _ = on_event.send(StreamEvent::TextDelta {
-                    message_id: assistant.id.clone(),
+                    message_id: params.assistant.id.clone(),
                     delta,
                 });
             }
@@ -989,7 +1042,7 @@ async fn send_message(
         if !content.is_empty() || !reasoning.is_empty() {
             let _ = state
                 .db
-                .update_assistant_stream(&assistant.id, &content, &reasoning)
+                .update_assistant_stream(&params.assistant.id, &content, &reasoning)
                 .await;
         }
     }
@@ -1005,60 +1058,196 @@ async fn send_message(
     if let Some(message) = failed_message {
         let _ = state
             .db
-            .fail_assistant_message(&assistant.id, &message)
+            .fail_assistant_message(&params.assistant.id, &message)
             .await;
         let _ = on_event.send(StreamEvent::Error {
-            message_id: assistant.id.clone(),
+            message_id: params.assistant.id.clone(),
             message,
         });
         return Ok(());
     }
 
-    if let Some(Err(error)) = stream_result {
-        if !completed {
-            let _ = state
-                .db
-                .fail_assistant_message(&assistant.id, &error.to_string())
-                .await;
-            let _ = on_event.send(StreamEvent::Error {
-                message_id: assistant.id.clone(),
-                message: error.to_string(),
-            });
-            return Ok(());
-        }
+    if let Some(Err(error)) = stream_result
+        && !completed
+    {
+        let _ = state
+            .db
+            .fail_assistant_message(&params.assistant.id, &error.to_string())
+            .await;
+        let _ = on_event.send(StreamEvent::Error {
+            message_id: params.assistant.id.clone(),
+            message: error.to_string(),
+        });
+        return Ok(());
     }
 
     let message = state
         .db
-        .complete_assistant_message(&assistant.id, &content, &reasoning, search_items)
+        .complete_assistant_message(
+            &params.assistant.id,
+            &content,
+            &reasoning,
+            search_items,
+        )
         .await
         .map_err(|e| e.to_string())?;
     let _ = on_event.send(StreamEvent::Done { message });
 
-    if should_auto_title {
-        if let Ok(title) = titles::summarize(
+    if params.should_auto_title
+        && let Ok(title) = titles::summarize(
             &state.http,
             &state.secrets,
-            &api_base_url,
-            &session.model,
-            &language,
+            &params.api_base_url,
+            &params.config.model,
+            &params.language,
             &state
                 .db
-                .get_input_history(&session_id)
+                .get_input_history(&params.session_id)
                 .await
                 .unwrap_or_default(),
         )
         .await
-        {
-            if !title.is_empty() && state.db.rename_session(&session_id, &title).await.is_ok() {
-                if let Ok(Some(session)) = state.db.get_session(&session_id).await {
-                    let _ = on_event.send(StreamEvent::SessionUpdated { session });
-                }
-            }
-        }
+        && !title.is_empty()
+        && state
+            .db
+            .rename_session(&params.session_id, &title)
+            .await
+            .is_ok()
+        && let Ok(Some(session)) = state.db.get_session(&params.session_id).await
+    {
+        let _ = on_event.send(StreamEvent::SessionUpdated { session });
     }
 
     Ok(())
+}
+
+/// Edits a persisted user message: rewrites its content, discards every
+/// message after it, and re-runs the AI against the updated history. Editing
+/// to the same content is a no-op.
+#[tauri::command]
+async fn edit_message(
+    state: State<'_, AppState>,
+    message_id: String,
+    text: String,
+    language: String,
+    on_event: tauri::ipc::Channel<StreamEvent>,
+) -> Result<(), String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("message must not be empty".into());
+    }
+    let api_key = state
+        .secrets
+        .get_api_key()
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "no api key configured".to_string())?;
+    let api_base_url = state
+        .db
+        .get_settings()
+        .await
+        .map_err(|e| e.to_string())?
+        .api_base_url;
+
+    let message = state
+        .db
+        .get_message(&message_id)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "message not found".to_string())?;
+    if message.role != "user" {
+        return Err("only user messages can be edited".into());
+    }
+    // Nothing to discard or re-request when the content is unchanged.
+    if message.content.trim() == text {
+        return Ok(());
+    }
+    let session_id = message.session_id.clone();
+
+    // Guard against a stale in-flight generation for this session before
+    // rewriting the history underneath it. The frontend already blocks editing
+    // while streaming, so this is purely defensive.
+    if let Some(handle) = state.generations.take(&session_id) {
+        handle.abort();
+    }
+
+    // A user message can only exist for a persisted session, so promote is a
+    // no-op here; kept for symmetry with send_message.
+    let session =
+        promote_ephemeral_session(&state.db, &state.ephemeral_sessions, &session_id).await?;
+    let should_auto_title = session.title.is_empty();
+
+    state
+        .db
+        .update_user_message(&message_id, text)
+        .await
+        .map_err(|e| e.to_string())?;
+    state
+        .db
+        .delete_messages_after(&session_id, message.seq)
+        .await
+        .map_err(|e| e.to_string())?;
+    state
+        .db
+        .touch_session(&session_id, message.created_at)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    // Drop everything after the edited message on the frontend, then resend
+    // the edited message itself so the UI list mirrors the database.
+    let _ = on_event.send(StreamEvent::MessagesTruncated {
+        after_message_id: message_id.clone(),
+    });
+    if let Some(updated) = state
+        .db
+        .get_message(&message_id)
+        .await
+        .map_err(|e| e.to_string())?
+    {
+        let _ = on_event.send(StreamEvent::MessageStarted { message: updated });
+    }
+
+    let history = state
+        .db
+        .get_input_history(&session_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    let input = build_input(&history);
+    let assistant = state
+        .db
+        .insert_assistant_message(&session_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    let _ = on_event.send(StreamEvent::MessageStarted {
+        message: assistant.clone(),
+    });
+
+    let config = ChatConfig {
+        model: session.model.clone(),
+        reasoning_effort: session.reasoning_effort.clone(),
+        web_search: session.web_search_enabled,
+        instructions: if session.system_prompt.is_empty() {
+            None
+        } else {
+            Some(session.system_prompt.clone())
+        },
+    };
+
+    run_stream_pipeline(
+        &state,
+        StreamPipeline {
+            session_id,
+            assistant,
+            api_key,
+            api_base_url,
+            config,
+            input,
+            language,
+            should_auto_title,
+        },
+        &on_event,
+    )
+    .await
 }
 
 fn build_input(history: &[HistoryEntry]) -> Vec<Value> {

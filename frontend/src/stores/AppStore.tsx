@@ -97,6 +97,7 @@ interface AppStoreValue {
     },
   ) => Promise<void>;
   sendMessage: (text: string) => Promise<void>;
+  editMessage: (messageId: string, text: string) => Promise<void>;
   stopGeneration: (sessionId: string) => Promise<void>;
   summarizeTitle: (sessionId: string) => Promise<void>;
   performSearch: (query: string) => Promise<void>;
@@ -131,6 +132,12 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const lastSent = useRef<{ sessionId: string; text: string } | null>(null);
   /** Assistant message currently streaming per session, for the stop action. */
   const activeAssistantIds = useRef<Record<string, string>>({});
+  /** Live mirror of `messages`, readable by the stable `applyStreamEvent`
+   * callback (which must not depend on state that changes every delta). */
+  const messagesRef = useRef<Record<string, ChatMessage[]>>({});
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
 
   const resolvedTheme = resolveTheme(settings.theme, prefersDark);
 
@@ -340,6 +347,25 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       case "session_updated":
         setSessions((prev) => prev.map((s) => (s.id === event.session.id ? event.session : s)));
         break;
+      case "messages_truncated":
+        setMessages((prev) => {
+          const list = prev[sessionId] ?? [];
+          const index = list.findIndex((m) => m.id === event.after_message_id);
+          if (index < 0) return prev;
+          // Keep the edited message (the `message_started` event that follows
+          // re-sends its updated content) and drop everything after it.
+          return { ...prev, [sessionId]: list.slice(0, index + 1) };
+        });
+        setStoppedMessageIds((prev) => {
+          const kept = new Set<string>((messagesRef.current[sessionId] ?? []).map((m) => m.id));
+          return prev.filter((id) => kept.has(id));
+        });
+        setSearchStatus((prev) => {
+          const next = { ...prev };
+          delete next[sessionId];
+          return next;
+        });
+        break;
     }
   }, []);
 
@@ -369,6 +395,34 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       }
     },
     [activeSessionId, streamingIds, settings.language, applyStreamEvent],
+  );
+
+  const editMessage = useCallback(
+    async (messageId: string, text: string) => {
+      if (!activeSessionId) return;
+      if (streamingIds[activeSessionId]) return;
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      const target = (messages[activeSessionId] ?? []).find((m) => m.id === messageId);
+      if (!target || target.role !== "user") return;
+      // Nothing changes if the content is the same as what was already sent.
+      if (target.content.trim() === trimmed) return;
+      setStreamingIds((prev) => ({ ...prev, [activeSessionId]: true }));
+      setChatError(null);
+      try {
+        await api.editMessage(
+          messageId,
+          trimmed,
+          resolveLanguage(settings.language),
+          (event) => applyStreamEvent(activeSessionId, event),
+        );
+      } catch (error) {
+        setChatError(String(error));
+      } finally {
+        setStreamingIds((prev) => ({ ...prev, [activeSessionId]: false }));
+      }
+    },
+    [activeSessionId, streamingIds, messages, settings.language, applyStreamEvent],
   );
 
   const stopGeneration = useCallback(async (sessionId: string) => {
@@ -520,6 +574,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       renameSession,
       updateSessionConfig,
       sendMessage,
+      editMessage,
       stopGeneration,
       summarizeTitle,
       performSearch,
@@ -554,6 +609,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       renameSession,
       updateSessionConfig,
       sendMessage,
+      editMessage,
       stopGeneration,
       summarizeTitle,
       performSearch,

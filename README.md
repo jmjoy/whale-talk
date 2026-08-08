@@ -29,7 +29,7 @@
 - Auto-scroll follows new output only while the view is near the bottom; scrolling up to read earlier text is never interrupted, and a "scroll to bottom" button reappears the moment it is needed
 - API key stored in the system Secret Service via [oo7](https://crates.io/crates/oo7) (GNOME Keyring / KWallet)
 - i18n: Simplified Chinese and English, with `README.zh-CN.md`
-- Desktop pet: frameless, transparent, always-on-top window; draggable; click toggles the main window (currently disabled)
+- Desktop pet: frameless, transparent, always-on-top window; draggable; click toggles the main window. Enable it and adjust its size in **Settings → General**, or toggle it from the tray menu
 
 ## Project layout
 
@@ -74,7 +74,7 @@ shells (GNOME/COSMIC) can match the window to the app icon. If you run
 `cd backend && cargo tauri dev` directly, run `node scripts/setup-linux-icon.mjs`
 once first from the repo root.
 
-Only the main window opens now (the desktop pet is temporarily disabled). Open **Settings** to save your DeepSeek API key, then start a new chat.
+The desktop pet is off by default — open **Settings → General** and turn on **Desktop pet** to show it (the tray menu can toggle it too). First save your DeepSeek API key in **Settings**, then start a new chat.
 
 ## Appearance
 
@@ -96,6 +96,7 @@ Open **Settings → General** to adjust:
 - **Collapse reasoning**: always collapsed / collapse after done (default) / always expanded. New replies follow this mode while streaming, and it is re-applied the moment a reply finishes regardless of how the reasoning block was toggled mid-stream. All three modes still allow collapsing or expanding an individual message by hand.
 - **Custom system prompt**: a template sent as the top-level `instructions` field on every request in a chat. Supports `$model` (the chat's model) and `$date` (today's date) placeholders. Leaving it empty uses the built-in default template. The rendered text is frozen into a chat when it is created, so editing the template later never changes an existing chat; a small banner at the top of the message list shows the prompt actually in effect for that chat.
 - **Font**: any CSS `font-family` value (leave empty for the system default) and a font-size scale from 80% to 150%, applied to the whole UI.
+- **Desktop pet**: show or hide the pet on the desktop, and scale it from 50% to 150% (100% is the base 180px window).
 
 ## API usage
 
@@ -117,13 +118,13 @@ cargo tauri build   # produces deb / AppImage bundles
 
 ## Desktop pet
 
-> Note: the desktop pet is currently disabled. To re-enable it, restore the `pet` window entry under `app.windows` in `backend/tauri.conf.json` and keep `"pet"` in `windows` in `backend/capabilities/default.json`.
+The pet is off by default; enable it via **Settings → General → Desktop pet**, or toggle it from the tray menu. The window is created on demand, and its size follows the **Pet size** slider (50%–150%, where 100% is the base 180×180 window).
 
 The current pet uses `frontend/src/assets/pet.png`. The image already has an alpha channel, so the pet window uses it directly as the clickable region without background keying.
 
 To change the pet image later, replace `frontend/src/assets/pet.png` (or use a transparent WebP as `pet.webp`). The flood-fill path is used automatically only when the image has no transparent pixels.
 
-> Note: per-pixel click-through on native Wayland depends on compositor support. If the GDK input-shape call is a no-op, the pet falls back to a rectangular hit area inside the 180×180 window.
+> Note: per-pixel click-through on native Wayland depends on compositor support. If the GDK input-shape call is a no-op, the pet falls back to a rectangular hit area inside the window.
 
 > Note: the app runs natively on Wayland. Always-on-top uses GTK's keep-above hint; whether it is honored depends on the compositor.
 

@@ -16,7 +16,12 @@ import {
 } from "lucide-react";
 
 import { useAppStore } from "../stores/AppStore";
-import { MODEL_OPTIONS, REASONING_EFFORTS, type ReasoningEffort } from "../types";
+import {
+  MODEL_OPTIONS,
+  REASONING_EFFORTS,
+  type ChatMessage,
+  type ReasoningEffort,
+} from "../types";
 import { MessageItem } from "./MessageItem";
 import { Select } from "./Select";
 
@@ -51,6 +56,7 @@ export function ChatView() {
     renameSession,
     summarizeTitle,
     sendMessage,
+    editMessage,
     stopGeneration,
   } = useAppStore();
 
@@ -62,6 +68,10 @@ export function ChatView() {
   const [titleDraft, setTitleDraft] = useState(session?.title ?? "");
   const [draft, setDraft] = useState("");
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  // Inline editing of a sent user message: the message id being edited and
+  // the current textarea content.
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState("");
   const [isNearBottom, setIsNearBottom] = useState(true);
   const [isNearTop, setIsNearTop] = useState(true);
   // Ref mirrors of `isNearBottom`/`isNearTop` so stable observers (scroll /
@@ -178,6 +188,11 @@ export function ChatView() {
     }
   }, [draftRestore, activeSessionId]);
 
+  // Leave edit mode when switching chats or when a new generation starts.
+  useEffect(() => {
+    setEditingId(null);
+  }, [activeSessionId, streaming]);
+
   // Grow the textarea with its content, up to a fixed ceiling.
   useLayoutEffect(() => {
     const element = textareaRef.current;
@@ -211,6 +226,23 @@ export function ChatView() {
     } else if (!next) {
       setTitleDraft(session.title);
     }
+  };
+
+  const requestEdit = (message: ChatMessage) => {
+    setEditingId(message.id);
+    setEditDraft(message.content);
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setEditDraft("");
+  };
+
+  const saveEdit = (message: ChatMessage) => {
+    // The store ignores empty / unchanged edits; close the editor regardless.
+    setEditingId(null);
+    setEditDraft("");
+    void editMessage(message.id, editDraft);
   };
 
   return (
@@ -268,6 +300,12 @@ export function ChatView() {
                   collapseReasoning={settings.collapse_reasoning}
                   highlighted={highlightedId === message.id}
                   stopped={stoppedMessageIds.includes(message.id)}
+                  editing={editingId === message.id}
+                  editDraft={editDraft}
+                  onEditRequest={requestEdit}
+                  onEditDraftChange={setEditDraft}
+                  onSaveEdit={saveEdit}
+                  onCancelEdit={cancelEdit}
                 />
               ))}
             </div>

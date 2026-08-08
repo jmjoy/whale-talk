@@ -47,10 +47,10 @@ pub fn build_chat_request(config: &ChatConfig, input: &[Value]) -> Value {
     if config.web_search {
         body["tools"] = json!([{ "type": "web_search" }]);
     }
-    if let Some(instructions) = config.instructions.as_deref() {
-        if !instructions.is_empty() {
-            body["instructions"] = json!(instructions);
-        }
+    if let Some(instructions) = config.instructions.as_deref()
+        && !instructions.is_empty()
+    {
+        body["instructions"] = json!(instructions);
     }
     body
 }
@@ -255,10 +255,10 @@ fn extract_output_text(value: &Value) -> Option<String> {
         if item.get("type").and_then(Value::as_str) == Some("message") {
             if let Some(content) = item.get("content").and_then(Value::as_array) {
                 for part in content {
-                    if part.get("type").and_then(Value::as_str) == Some("output_text") {
-                        if let Some(text) = part.get("text").and_then(Value::as_str) {
-                            return Some(text.to_string());
-                        }
+                    if part.get("type").and_then(Value::as_str) == Some("output_text")
+                        && let Some(text) = part.get("text").and_then(Value::as_str)
+                    {
+                        return Some(text.to_string());
                     }
                 }
             }

@@ -48,7 +48,12 @@
     "noSessionHint": "在左侧新建一个会话开始聊天。",
     "closeError": "关闭提示",
     "scrollToBottom": "回到底部",
-    "scrollToTop": "回到顶部"
+    "scrollToTop": "回到顶部",
+    "edit": "编辑消息",
+    "editMessage": "编辑消息",
+    "saveEdit": "保存",
+    "cancelEdit": "取消",
+    "saveEditHint": "Enter 保存，Shift+Enter 换行"
   },
   "settings": {
     "title": "设置",

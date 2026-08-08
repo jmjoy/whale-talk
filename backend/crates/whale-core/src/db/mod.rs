@@ -398,6 +398,60 @@ impl Database {
         Ok(())
     }
 
+    pub async fn get_message(&self, id: &str) -> Result<Option<ChatMessage>> {
+        let conn = self.conn.lock().await;
+        let result = conn.query_row(
+            "SELECT id, session_id, role, content, reasoning, search_items, status, error, seq, created_at
+             FROM messages WHERE id = ?1",
+            params![id],
+            row_to_message,
+        );
+        match result {
+            Ok(message) => Ok(Some(message)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Overwrites the content of a persisted user message. The FTS
+    /// `messages_au` trigger keeps the search index in sync automatically.
+    pub async fn update_user_message(&self, id: &str, content: &str) -> Result<()> {
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "UPDATE messages SET content = ?1 WHERE id = ?2 AND role = 'user'",
+            params![content, id],
+        )?;
+        Ok(())
+    }
+
+    /// Deletes every message in a session with a `seq` strictly greater than
+    /// `seq` — i.e. everything after the message being edited. The FTS
+    /// `messages_ad` trigger keeps the search index in sync automatically.
+    /// `seq` values are kept as-is; ordering is `seq ASC` and gaps are harmless.
+    pub async fn delete_messages_after(&self, session_id: &str, seq: i64) -> Result<()> {
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "DELETE FROM messages WHERE session_id = ?1 AND seq > ?2",
+            params![session_id, seq],
+        )?;
+        Ok(())
+    }
+
+    /// Bumps a session's timestamps after messages changed under it, so
+    /// `last_user_message_at` never points at a discarded message.
+    pub async fn touch_session(
+        &self,
+        session_id: &str,
+        last_user_message_at: i64,
+    ) -> Result<()> {
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "UPDATE sessions SET updated_at = ?1, last_user_message_at = ?2 WHERE id = ?3",
+            params![now_ms(), last_user_message_at, session_id],
+        )?;
+        Ok(())
+    }
+
     pub async fn get_input_history(&self, session_id: &str) -> Result<Vec<HistoryEntry>> {
         let conn = self.conn.lock().await;
         let mut stmt = conn.prepare(
@@ -569,10 +623,10 @@ impl Database {
         if let Some(v) = get_setting(&conn, "pet_enabled")? {
             settings.pet_enabled = v == "true";
         }
-        if let Some(v) = get_setting(&conn, "pet_scale")? {
-            if let Ok(parsed) = v.parse() {
-                settings.pet_scale = parsed;
-            }
+        if let Some(v) = get_setting(&conn, "pet_scale")?
+            && let Ok(parsed) = v.parse()
+        {
+            settings.pet_scale = parsed;
         }
         if let Some(v) = get_setting(&conn, "window_x")? {
             settings.window_x = v.parse().ok();
@@ -592,15 +646,15 @@ impl Database {
         if let Some(v) = get_setting(&conn, "background_preset")? {
             settings.background_preset = v;
         }
-        if let Some(v) = get_setting(&conn, "background_opacity")? {
-            if let Ok(parsed) = v.parse() {
-                settings.background_opacity = parsed;
-            }
+        if let Some(v) = get_setting(&conn, "background_opacity")?
+            && let Ok(parsed) = v.parse()
+        {
+            settings.background_opacity = parsed;
         }
-        if let Some(v) = get_setting(&conn, "background_blur")? {
-            if let Ok(parsed) = v.parse() {
-                settings.background_blur = parsed;
-            }
+        if let Some(v) = get_setting(&conn, "background_blur")?
+            && let Ok(parsed) = v.parse()
+        {
+            settings.background_blur = parsed;
         }
         if let Some(v) = get_setting(&conn, "system_prompt")? {
             settings.system_prompt = v;
@@ -611,10 +665,10 @@ impl Database {
         if let Some(v) = get_setting(&conn, "font_family")? {
             settings.font_family = v;
         }
-        if let Some(v) = get_setting(&conn, "font_scale")? {
-            if let Ok(parsed) = v.parse() {
-                settings.font_scale = parsed;
-            }
+        if let Some(v) = get_setting(&conn, "font_scale")?
+            && let Ok(parsed) = v.parse()
+        {
+            settings.font_scale = parsed;
         }
         Ok(settings)
     }
@@ -1014,6 +1068,48 @@ mod tests {
         let sessions = db.list_sessions().await.unwrap();
         assert_eq!(sessions[0].id, first.id);
         assert_eq!(sessions[1].id, second.id);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn editing_a_user_message_truncates_the_session() {
+        let (dir, db) = temp_db().await;
+        let session = db
+            .create_session("deepseek-v4-flash", "high", false, "")
+            .await
+            .unwrap();
+        let user = db.insert_user_message(&session.id, "hello").await.unwrap();
+        let first_reply = db.insert_assistant_message(&session.id).await.unwrap();
+        db.complete_assistant_message(&first_reply.id, "hi", "", vec![])
+            .await
+            .unwrap();
+        let last_user = db
+            .insert_user_message(&session.id, "follow-up")
+            .await
+            .unwrap();
+        assert_eq!(db.get_messages(&session.id).await.unwrap().len(), 3);
+
+        db.update_user_message(&user.id, "hello (edited)")
+            .await
+            .unwrap();
+        db.delete_messages_after(&session.id, user.seq).await.unwrap();
+        db.touch_session(&session.id, user.created_at).await.unwrap();
+
+        let messages = db.get_messages(&session.id).await.unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].id, user.id);
+        assert_eq!(messages[0].content, "hello (edited)");
+
+        // The last user message now points at the edited message, so the
+        // sidebar ordering stays consistent.
+        let updated_session = db.get_session(&session.id).await.unwrap().unwrap();
+        assert_eq!(updated_session.last_user_message_at, user.created_at);
+        assert_ne!(updated_session.last_user_message_at, last_user.created_at);
+
+        // Deleting must also clean the search index (FTS messages_ad trigger).
+        let results = db.search("follow-up").await.unwrap();
+        assert!(!results.iter().any(|r| r.message_id == Some(user.id.clone())));
+        assert!(!results.iter().any(|r| r.message_id == Some(last_user.id.clone())));
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -108,4 +108,5 @@ export type StreamEvent =
   | { type: "search_status"; status: string }
   | { type: "done"; message: ChatMessage }
   | { type: "error"; message_id: string; message: string }
-  | { type: "session_updated"; session: Session };
+  | { type: "session_updated"; session: Session }
+  | { type: "messages_truncated"; after_message_id: string };

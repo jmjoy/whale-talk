@@ -48,7 +48,12 @@
     "noSessionHint": "Create a chat in the sidebar to get started.",
     "closeError": "Dismiss",
     "scrollToBottom": "Scroll to bottom",
-    "scrollToTop": "Scroll to top"
+    "scrollToTop": "Scroll to top",
+    "edit": "Edit message",
+    "editMessage": "Edit message",
+    "saveEdit": "Save",
+    "cancelEdit": "Cancel",
+    "saveEditHint": "Enter to save, Shift+Enter for a new line"
   },
   "settings": {
     "title": "Settings",

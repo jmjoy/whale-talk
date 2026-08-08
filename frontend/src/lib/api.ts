@@ -79,6 +79,24 @@ export function sendMessage(
   });
 }
 
+/** Edits a user message, discards everything after it, and re-requests the AI.
+ * Streams the new reply back through the same event channel as `sendMessage`. */
+export function editMessage(
+  messageId: string,
+  text: string,
+  language: string,
+  onEvent: (event: StreamEvent) => void,
+): Promise<void> {
+  const channel = new Channel<StreamEvent>();
+  channel.onmessage = onEvent;
+  return invoke("edit_message", {
+    messageId,
+    text,
+    language,
+    onEvent: channel,
+  });
+}
+
 export function stopGeneration(sessionId: string): Promise<boolean> {
   return invoke("stop_generation", { sessionId });
 }

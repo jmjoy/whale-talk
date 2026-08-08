@@ -1,5 +1,7 @@
 # 鲸语 Whale Talk
 
+> **English**: [README.md](README.md)
+
 鲸语 Whale Talk 是一个基于 **Tauri 2** 与 **React** 的极简桌面聊天应用，使用 [DeepSeek Responses API](https://api-docs.deepseek.com/zh-cn/guides/responses_api/)。重点使用 DeepSeek 服务端提供的 `web_search` 工具，支持流式输出与桌面宠物。第一版仅支持 Linux。
 
 **仓库**：<https://github.com/jmjoy/whale-talk>

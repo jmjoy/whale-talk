@@ -1,5 +1,7 @@
 # 鲸语 Whale Talk
 
+> **中文版**：[README.zh-CN.md](README.zh-CN.md)
+
 鲸语 Whale Talk is a minimal desktop chat app built with **Tauri 2** and **React**, powered by the [DeepSeek Responses API](https://api-docs.deepseek.com/guides/responses_api). It focuses on the server-side `web_search` tool, streaming output, and a small desktop pet. The first version targets Linux only.
 
 **Repository**: <https://github.com/jmjoy/whale-talk>

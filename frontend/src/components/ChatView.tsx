@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ChevronDown,
+  ChevronUp,
   Globe,
   Gauge,
   Cpu,
@@ -29,6 +30,8 @@ const EFFORT_KEYS: Record<ReasoningEffort, string> = {
 const TEXTAREA_MAX_HEIGHT = 160;
 /** Distance from the bottom, in pixels, still considered "at the bottom". */
 const BOTTOM_THRESHOLD = 80;
+/** Distance from the top, in pixels, still considered "at the top". */
+const TOP_THRESHOLD = 40;
 
 export function ChatView() {
   const { t } = useTranslation();
@@ -60,9 +63,11 @@ export function ChatView() {
   const [draft, setDraft] = useState("");
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [isNearBottom, setIsNearBottom] = useState(true);
-  // Ref mirror of `isNearBottom` so stable observers (scroll / resize) can
-  // read the latest value without re-subscribing.
+  const [isNearTop, setIsNearTop] = useState(true);
+  // Ref mirrors of `isNearBottom`/`isNearTop` so stable observers (scroll /
+  // resize) can read the latest values without re-subscribing.
   const isNearBottomRef = useRef(true);
+  const isNearTopRef = useRef(true);
   const messagesRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -70,6 +75,11 @@ export function ChatView() {
   const setNearBottom = (value: boolean) => {
     isNearBottomRef.current = value;
     setIsNearBottom(value);
+  };
+
+  const setNearTop = (value: boolean) => {
+    isNearTopRef.current = value;
+    setIsNearTop(value);
   };
 
   /** Jumps the message list straight to the newest message. A direct scrollTop
@@ -87,6 +97,7 @@ export function ChatView() {
 
   const isElementNearBottom = (element: HTMLDivElement) =>
     element.scrollHeight - element.scrollTop - element.clientHeight <= BOTTOM_THRESHOLD;
+  const isElementNearTop = (element: HTMLDivElement) => element.scrollTop <= TOP_THRESHOLD;
 
   // Reopening a chat always starts pinned to the latest message.
   useEffect(() => {
@@ -96,7 +107,10 @@ export function ChatView() {
   useEffect(() => {
     const element = messagesRef.current;
     if (!element) return;
-    const handleScroll = () => setNearBottom(isElementNearBottom(element));
+    const handleScroll = () => {
+      setNearBottom(isElementNearBottom(element));
+      setNearTop(isElementNearTop(element));
+    };
     element.addEventListener("scroll", handleScroll, { passive: true });
     return () => element.removeEventListener("scroll", handleScroll);
   }, []);
@@ -125,9 +139,22 @@ export function ChatView() {
     return () => observer.disconnect();
   }, []);
 
+  // Re-derive the top state from the real scroll position whenever the list
+  // is replaced (e.g. switching to a session too short to scroll, where no
+  // scroll event fires).
+  useEffect(() => {
+    const element = messagesRef.current;
+    if (element) setNearTop(isElementNearTop(element));
+  }, [list, activeSessionId]);
+
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
     setNearBottom(true);
+  };
+
+  const scrollToTop = () => {
+    messagesRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+    setNearTop(true);
   };
 
   useEffect(() => {
@@ -214,37 +241,51 @@ export function ChatView() {
         </div>
       ) : null}
 
-      <div className="messages" ref={messagesRef}>
-        {list.length === 0 ? (
-          <div className="chat-empty">
-            <Sparkles size={40} strokeWidth={1.5} />
-            <div className="chat-empty-title">{t("chat.emptyTitle")}</div>
-            <div className="chat-empty-hint">{t("chat.emptyHint")}</div>
-          </div>
-        ) : (
-          <div className="messages-inner">
-            {session.system_prompt ? (
-              <details className="system-prompt-banner">
-                <summary>
-                  <ScrollText size={13} />
-                  <span>{t("chat.systemPromptBanner")}</span>
-                  <ChevronDown className="reasoning-chevron" size={13} />
-                </summary>
-                <div className="system-prompt-banner-content">{session.system_prompt}</div>
-              </details>
-            ) : null}
-            {list.map((message) => (
-              <MessageItem
-                key={message.id}
-                message={message}
-                collapseReasoning={settings.collapse_reasoning}
-                highlighted={highlightedId === message.id}
-                stopped={stoppedMessageIds.includes(message.id)}
-              />
-            ))}
-          </div>
-        )}
-        <div ref={messagesEndRef} />
+      <div className="messages-area">
+        <div className="messages" ref={messagesRef}>
+          {list.length === 0 ? (
+            <div className="chat-empty">
+              <Sparkles size={40} strokeWidth={1.5} />
+              <div className="chat-empty-title">{t("chat.emptyTitle")}</div>
+              <div className="chat-empty-hint">{t("chat.emptyHint")}</div>
+            </div>
+          ) : (
+            <div className="messages-inner">
+              {session.system_prompt ? (
+                <details className="system-prompt-banner">
+                  <summary>
+                    <ScrollText size={13} />
+                    <span>{t("chat.systemPromptBanner")}</span>
+                    <ChevronDown className="reasoning-chevron" size={13} />
+                  </summary>
+                  <div className="system-prompt-banner-content">{session.system_prompt}</div>
+                </details>
+              ) : null}
+              {list.map((message) => (
+                <MessageItem
+                  key={message.id}
+                  message={message}
+                  collapseReasoning={settings.collapse_reasoning}
+                  highlighted={highlightedId === message.id}
+                  stopped={stoppedMessageIds.includes(message.id)}
+                />
+              ))}
+            </div>
+          )}
+          <div ref={messagesEndRef} />
+        </div>
+
+        {!isNearTop && list.length > 0 ? (
+          <button
+            type="button"
+            className="scroll-to-top"
+            onClick={scrollToTop}
+            aria-label={t("chat.scrollToTop")}
+            title={t("chat.scrollToTop")}
+          >
+            <ChevronUp size={16} />
+          </button>
+        ) : null}
         {!isNearBottom && list.length > 0 ? (
           <button
             type="button"

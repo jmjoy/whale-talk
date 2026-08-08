@@ -13,6 +13,9 @@
 .chat-footer-inner {
   width: 100%;
   max-width: var(--content-max);
+  /* Mirrors .messages-inner: on wide windows keep the composer at least 80%
+     of the main panel (sidebar excluded) instead of the fixed max width. */
+  min-width: 80%;
   margin: 0 auto;
 }
 

@@ -110,10 +110,21 @@
   }
 }
 
-/* Message list */
-.messages {
+/* Non-scrolling wrapper around the message list. The floating scroll buttons
+   are anchored to it so they stay fixed to the visible area instead of
+   scrolling with the content. */
+.messages-area {
   position: relative;
   flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Message list */
+.messages {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding: var(--space-5) var(--space-4);
   display: flex;
@@ -121,13 +132,14 @@
   gap: var(--space-5);
 }
 
-/* Floating "scroll to bottom" button, shown once the user scrolls away from
-   the latest message. Anchored to the bottom-right of the scrollable area,
-   independent of scroll position. */
-.scroll-to-bottom {
+/* Floating "scroll to top/bottom" buttons, shown once the user scrolls away
+   from the corresponding edge. Anchored to the top/bottom-right of the
+   messages area (the non-scrolling wrapper), so they stay fixed while the
+   message list scrolls. */
+.scroll-to-bottom,
+.scroll-to-top {
   position: absolute;
   right: var(--space-4);
-  bottom: var(--space-4);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -144,7 +156,16 @@
   animation: message-in var(--motion-base) var(--ease-out);
 }
 
-.scroll-to-bottom:hover {
+.scroll-to-bottom {
+  bottom: var(--space-4);
+}
+
+.scroll-to-top {
+  top: var(--space-4);
+}
+
+.scroll-to-bottom:hover,
+.scroll-to-top:hover {
   background: var(--surface-2);
   color: var(--text-primary);
   transform: translateY(-1px);
@@ -153,6 +174,10 @@
 .messages-inner {
   width: 100%;
   max-width: var(--content-max);
+  /* Keep the conversation readable on wide windows: never let the content
+     area shrink below 80% of the main panel (sidebar excluded), instead of
+     pinning it to the fixed max width. */
+  min-width: 80%;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -381,24 +406,46 @@
   line-height: var(--line-normal);
 }
 
-/* Streaming cursor */
-.cursor {
-  display: inline-block;
-  width: 7px;
-  height: 15px;
-  border-radius: 2px;
-  background: var(--accent);
-  vertical-align: text-bottom;
-  animation: cursor-pulse 1.1s var(--ease-in-out) infinite;
+/* Typing indicator shown while a reply is streaming and no text has
+   arrived yet */
+.typing-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  padding: 12px 16px;
+  background: var(--surface-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
 }
 
-@keyframes cursor-pulse {
+.typing-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  animation: typing-bounce 1.2s var(--ease-in-out) infinite;
+}
+
+.typing-dot:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.typing-dot:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes typing-bounce {
   0%,
+  60%,
   100% {
-    opacity: 1;
+    transform: translateY(0);
+    opacity: 0.5;
   }
-  50% {
-    opacity: 0.15;
+  30% {
+    transform: translateY(-4px);
+    opacity: 1;
   }
 }
 

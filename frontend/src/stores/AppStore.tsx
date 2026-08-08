@@ -34,6 +34,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   collapse_reasoning: "collapsed_after_done",
   pet_x: null,
   pet_y: null,
+  pet_enabled: false,
+  pet_scale: 100,
   theme: "system",
   background_preset: "aurora",
   background_opacity: 35,
@@ -48,7 +50,10 @@ const NUMERIC_SETTINGS: ReadonlySet<keyof AppSettings> = new Set([
   "background_opacity",
   "background_blur",
   "font_scale",
+  "pet_scale",
 ]);
+
+const BOOLEAN_SETTINGS: ReadonlySet<keyof AppSettings> = new Set(["pet_enabled"]);
 
 interface FocusTarget {
   sessionId: string;
@@ -96,6 +101,7 @@ interface AppStoreValue {
   summarizeTitle: (sessionId: string) => Promise<void>;
   performSearch: (query: string) => Promise<void>;
   saveSetting: (key: keyof AppSettings, value: string | boolean | number | null) => Promise<void>;
+  setPetEnabled: (enabled: boolean) => Promise<void>;
   saveApiKey: (key: string) => Promise<void>;
   removeApiKey: () => Promise<void>;
   refreshApiKeyStatus: () => Promise<void>;
@@ -418,6 +424,8 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         const next = { ...prev } as Record<string, unknown>;
         if (key === "pet_x" || key === "pet_y") {
           next[key] = value === null || value === "" ? null : Number(value);
+        } else if (BOOLEAN_SETTINGS.has(key)) {
+          next[key] = value === true;
         } else if (NUMERIC_SETTINGS.has(key)) {
           next[key] = Number(value);
         } else {
@@ -431,6 +439,13 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     },
     [],
   );
+
+  const setPetEnabled = useCallback(async (enabled: boolean) => {
+    // The backend command persists the setting and creates/destroys the pet
+    // window; keep the local settings in sync afterwards.
+    await api.setPetEnabled(enabled);
+    setSettings((prev) => ({ ...prev, pet_enabled: enabled }));
+  }, []);
 
   const refreshApiKeyStatus = useCallback(async () => {
     setApiKeyError(null);
@@ -509,6 +524,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       summarizeTitle,
       performSearch,
       saveSetting,
+      setPetEnabled,
       saveApiKey,
       removeApiKey,
       refreshApiKeyStatus,
@@ -542,6 +558,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       summarizeTitle,
       performSearch,
       saveSetting,
+      setPetEnabled,
       saveApiKey,
       removeApiKey,
       refreshApiKeyStatus,

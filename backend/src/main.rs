@@ -5,10 +5,16 @@ use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{json, Value};
-use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, State, WindowEvent};
+use tauri::{
+    Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindowBuilder,
+    WindowEvent,
+};
 use tokio::task::AbortHandle;
 use whale_core::api::{self, ChatConfig};
-use whale_core::db::{AppSettings, ChatMessage, Database, HistoryEntry, SearchResult, Session};
+use whale_core::db::{
+    AppSettings, ChatMessage, Database, HistoryEntry, PET_SCALE_MAX, PET_SCALE_MIN, SearchResult,
+    Session,
+};
 use whale_core::{SecretStore, titles};
 
 const APP_ID: &str = "io.github.jmjoy.whale-talk";
@@ -237,6 +243,9 @@ struct AppState {
     geometry_saver: MainWindowGeometrySaver,
     /// Settings snapshot taken at startup, used by the window-ready restore.
     settings: AppSettings,
+    /// Live mirror of the `pet_enabled` setting, readable synchronously by the
+    /// tray menu. Kept in sync by `set_pet_enabled`.
+    pet_enabled: Arc<AtomicBool>,
     /// Blank "new chat" sessions that only exist in memory. They are promoted
     /// to the database on their first message, and at most one may exist.
     ephemeral_sessions: Arc<Mutex<HashMap<String, Session>>>,
@@ -340,6 +349,11 @@ struct WhaleTray {
     app: tauri::AppHandle,
 }
 
+/// Handle of the running tray service, used to refresh the menu (e.g. to
+/// show/hide the pet item) after its state changes.
+#[cfg(target_os = "linux")]
+static TRAY_HANDLE: std::sync::OnceLock<ksni::Handle<WhaleTray>> = std::sync::OnceLock::new();
+
 #[cfg(target_os = "linux")]
 static TRAY_ICONS: std::sync::OnceLock<Vec<ksni::Icon>> = std::sync::OnceLock::new();
 
@@ -395,8 +409,14 @@ impl ksni::Tray for WhaleTray {
         let show = self.app.clone();
         let settings = self.app.clone();
         let quit = self.app.clone();
+        let pet = self.app.clone();
+        let pet_enabled = self
+            .app
+            .try_state::<AppState>()
+            .map(|state| state.pet_enabled.load(Ordering::Relaxed))
+            .unwrap_or(false);
 
-        vec![
+        let mut items = vec![
             StandardItem {
                 label: "显示".into(),
                 icon_name: "go-home".into(),
@@ -414,6 +434,28 @@ impl ksni::Tray for WhaleTray {
                 ..Default::default()
             }
             .into(),
+        ];
+
+        // Shown only while the desktop pet is enabled; activating it toggles
+        // the pet off again.
+        if pet_enabled {
+            items.push(
+                StandardItem {
+                    label: "显示宠物".into(),
+                    icon_name: "preferences-desktop".into(),
+                    activate: Box::new(move |_tray: &mut Self| {
+                        toggle_pet_from_tray(&pet);
+                        if let Some(handle) = TRAY_HANDLE.get() {
+                            handle.update(|_| {});
+                        }
+                    }),
+                    ..Default::default()
+                }
+                .into(),
+            );
+        }
+
+        items.push(
             StandardItem {
                 label: "退出".into(),
                 icon_name: "application-exit".into(),
@@ -426,7 +468,34 @@ impl ksni::Tray for WhaleTray {
                 ..Default::default()
             }
             .into(),
-        ]
+        );
+
+        items
+    }
+}
+
+/// Toggles the desktop pet from the tray menu: disables it when currently on
+/// (destroying the window), or creates it when off. `pet_enabled` is mirrored
+/// in `AppState` so the menu's show/hide decision stays in sync.
+#[cfg(target_os = "linux")]
+fn toggle_pet_from_tray(app: &tauri::AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let next = !state.pet_enabled.load(Ordering::Relaxed);
+    state.pet_enabled.store(next, Ordering::Relaxed);
+    let _ = state
+        .db
+        .set_setting("pet_enabled", if next { "true" } else { "false" });
+    if next {
+        let settings = tauri::async_runtime::block_on(state.db.get_settings());
+        if let Ok(settings) = settings {
+            if let Err(error) = ensure_pet_window(app, &settings) {
+                eprintln!("[tray] failed to create pet window: {error}");
+            }
+        }
+    } else if let Some(pet) = app.get_webview_window("pet") {
+        let _ = pet.destroy();
     }
 }
 
@@ -441,6 +510,59 @@ fn show_main_window(app: &tauri::AppHandle) {
     let _ = main.show();
     let _ = main.unminimize();
     let _ = main.set_focus();
+}
+
+/// Pet window edge length in physical pixels for a given scale percentage.
+/// The base is 180 logical pixels; the backend and the pet frontend must
+/// agree on this number, so it is derived from the saved setting and applied
+/// on the backend side only.
+fn pet_window_size(pet_scale: i64) -> f64 {
+    180.0 * (pet_scale.clamp(PET_SCALE_MIN, PET_SCALE_MAX) as f64 / 100.0)
+}
+
+/// Creates the desktop-pet window if it does not exist yet. Idempotent so the
+/// settings toggle can call it freely. The window is a borderless, transparent
+/// 180x180 square pinned above other windows; its previous position is
+/// restored on X11 (persisted drag positions are meaningless on Wayland), and
+/// future drags are saved back to the database.
+fn ensure_pet_window(app: &tauri::AppHandle, settings: &AppSettings) -> Result<(), String> {
+    if app.get_webview_window("pet").is_some() {
+        return Ok(());
+    }
+    let pet_size = pet_window_size(settings.pet_scale);
+    let mut builder = WebviewWindowBuilder::new(app, "pet", WebviewUrl::App("pet.html".into()))
+        .inner_size(pet_size, pet_size)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .visible(true);
+    if position_persistable()
+        && let (Some(x), Some(y)) = (settings.pet_x, settings.pet_y)
+    {
+        builder = builder.position(x as f64, y as f64);
+    }
+    let pet = builder.build().map_err(|e| e.to_string())?;
+
+    let app_handle = app.clone();
+    pet.on_window_event(move |event| {
+        if let WindowEvent::Moved(position) = event {
+            if !position_persistable() {
+                return;
+            }
+            let app = app_handle.clone();
+            let x = position.x;
+            let y = position.y;
+            tauri::async_runtime::spawn(async move {
+                if let Some(state) = app.try_state::<AppState>() {
+                    let _ = state.db.set_setting("pet_x", &x.to_string()).await;
+                    let _ = state.db.set_setting("pet_y", &y.to_string()).await;
+                }
+            });
+        }
+    });
+    Ok(())
 }
 
 fn main() {
@@ -482,20 +604,22 @@ fn main() {
                 generations: GenerationRegistry::default(),
                 geometry_saver: geometry_saver.clone(),
                 settings: settings.clone(),
+                pet_enabled: Arc::new(AtomicBool::new(settings.pet_enabled)),
                 ephemeral_sessions: Arc::new(Mutex::new(HashMap::new())),
             });
 
             #[cfg(target_os = "linux")]
-            ksni::TrayService::new(WhaleTray {
-                app: app.handle().clone(),
-            })
-            .spawn();
-
-            if position_persistable()
-                && let (Some(x), Some(y)) = (settings.pet_x, settings.pet_y)
-                && let Some(pet) = app.get_webview_window("pet")
             {
-                let _ = pet.set_position(PhysicalPosition::new(x as i32, y as i32));
+                let tray = WhaleTray {
+                    app: app.handle().clone(),
+                };
+                let tray_service = ksni::TrayService::new(tray);
+                let _ = TRAY_HANDLE.set(tray_service.handle());
+                tray_service.spawn();
+            }
+
+            if settings.pet_enabled {
+                ensure_pet_window(app.handle(), &settings)?;
             }
 
             let app_handle = app.handle().clone();
@@ -542,27 +666,6 @@ fn main() {
                 });
             }
 
-            let app_handle = app.handle().clone();
-            if let Some(pet) = app.get_webview_window("pet") {
-                let _ = pet.set_always_on_top(true);
-                pet.on_window_event(move |event| {
-                    if let WindowEvent::Moved(position) = event {
-                        if !position_persistable() {
-                            return;
-                        }
-                        let app = app_handle.clone();
-                        let x = position.x;
-                        let y = position.y;
-                        tauri::async_runtime::spawn(async move {
-                            if let Some(state) = app.try_state::<AppState>() {
-                                let _ = state.db.set_setting("pet_x", &x.to_string()).await;
-                                let _ = state.db.set_setting("pet_y", &y.to_string()).await;
-                            }
-                        });
-                    }
-                });
-            }
-
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -583,6 +686,7 @@ fn main() {
             set_api_key,
             clear_api_key,
             toggle_main_window,
+            set_pet_enabled,
             set_pet_hit_region,
             quit_app
         ])
@@ -1065,6 +1169,32 @@ async fn toggle_main_window(app: tauri::AppHandle) -> Result<(), String> {
     } else {
         main.show().map_err(|e| e.to_string())?;
         main.set_focus().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn set_pet_enabled(
+    state: State<'_, AppState>,
+    app: tauri::AppHandle,
+    enabled: bool,
+) -> Result<(), String> {
+    state
+        .db
+        .set_setting("pet_enabled", if enabled { "true" } else { "false" })
+        .await
+        .map_err(|e| e.to_string())?;
+    state.pet_enabled.store(enabled, Ordering::Relaxed);
+    if enabled {
+        // Re-read settings so a previously dragged position is picked up.
+        let settings = state.db.get_settings().await.map_err(|e| e.to_string())?;
+        ensure_pet_window(&app, &settings)?;
+    } else if let Some(pet) = app.get_webview_window("pet") {
+        pet.destroy().map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(handle) = TRAY_HANDLE.get() {
+        handle.update(|_| {});
     }
     Ok(())
 }

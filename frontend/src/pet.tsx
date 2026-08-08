@@ -1,11 +1,13 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
+import { PhysicalSize } from "@tauri-apps/api/dpi";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 
 import petUrl from "./assets/pet.png";
 
-const PET_SIZE = 180;
+/** Base pet window size in CSS pixels at 100% scale. */
+const BASE_SIZE = 180;
 const DRAG_THRESHOLD = 4;
 
 function Pet() {
@@ -15,31 +17,62 @@ function Pet() {
     startY: number;
     dragging: boolean;
   } | null>(null);
+  // Pet window edge length in CSS pixels, derived from the `pet_scale`
+  // setting. `null` until settings have loaded.
+  const [size, setSize] = useState<number | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
+    void invoke<{ pet_scale?: number }>("get_settings")
+      .then((settings) => {
+        if (cancelled) return;
+        const scale = settings.pet_scale ?? 100;
+        setSize(Math.max(1, Math.round(BASE_SIZE * (scale / 100))));
+      })
+      .catch(() => {
+        if (!cancelled) setSize(BASE_SIZE);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Keep the pet window sized to the canvas.
+  useEffect(() => {
+    if (size === null) return;
+    void getCurrentWebviewWindow().setSize(new PhysicalSize(size, size));
+  }, [size]);
+
+  useEffect(() => {
+    if (size === null) return;
     const image = new Image();
     image.onload = () => {
       const canvas = canvasRef.current;
       if (!canvas) return;
-      canvas.width = PET_SIZE;
-      canvas.height = PET_SIZE;
+      canvas.width = size;
+      canvas.height = size;
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
-      ctx.drawImage(image, 0, 0, PET_SIZE, PET_SIZE);
-      const imageData = ctx.getImageData(0, 0, PET_SIZE, PET_SIZE);
+      // Fit the source image into the square canvas without distortion,
+      // centred with transparent padding on the shorter axis.
+      const scale = Math.min(size / image.naturalWidth, size / image.naturalHeight);
+      const drawW = image.naturalWidth * scale;
+      const drawH = image.naturalHeight * scale;
+      ctx.drawImage(image, (size - drawW) / 2, (size - drawH) / 2, drawW, drawH);
+      const imageData = ctx.getImageData(0, 0, size, size);
       const alpha = computeAlphaMask(imageData);
       for (let i = 0; i < alpha.length; i += 1) {
         imageData.data[i * 4 + 3] = alpha[i];
       }
       ctx.putImageData(imageData, 0, 0);
       void invoke("set_pet_hit_region", {
-        width: PET_SIZE,
-        height: PET_SIZE,
+        width: size,
+        height: size,
         alphaMask: alpha,
       });
     };
     image.src = petUrl;
-  }, []);
+  }, [size]);
 
   const handlePointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
     if (event.button !== 0) return;
@@ -84,8 +117,8 @@ function Pet() {
       <canvas
         ref={canvasRef}
         className="pet-canvas"
-        width={PET_SIZE}
-        height={PET_SIZE}
+        width={size ?? BASE_SIZE}
+        height={size ?? BASE_SIZE}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}

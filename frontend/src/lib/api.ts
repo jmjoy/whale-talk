@@ -111,6 +111,10 @@ export function toggleMainWindow(): Promise<void> {
   return invoke("toggle_main_window");
 }
 
+export function setPetEnabled(enabled: boolean): Promise<void> {
+  return invoke("set_pet_enabled", { enabled });
+}
+
 export function setPetHitRegion(
   width: number,
   height: number,

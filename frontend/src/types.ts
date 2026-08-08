@@ -70,6 +70,9 @@ export const COLLAPSE_REASONING_MODES: readonly CollapseReasoningMode[] = [
 export const FONT_SCALE_MIN = 80;
 export const FONT_SCALE_MAX = 150;
 export const FONT_SCALE_STEP = 5;
+export const PET_SCALE_MIN = 50;
+export const PET_SCALE_MAX = 150;
+export const PET_SCALE_STEP = 5;
 
 export interface AppSettings {
   language: "auto" | "zh-CN" | "en";
@@ -77,6 +80,10 @@ export interface AppSettings {
   collapse_reasoning: CollapseReasoningMode;
   pet_x: number | null;
   pet_y: number | null;
+  /** Whether the desktop pet window is shown. Off by default. */
+  pet_enabled: boolean;
+  /** Percentage scale of the pet window, 100 = the base 180px size. */
+  pet_scale: number;
   theme: ThemePreference;
   background_preset: BackgroundPreset;
   background_opacity: number;

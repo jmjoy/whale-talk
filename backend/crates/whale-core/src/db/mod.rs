@@ -22,6 +22,10 @@ pub const COLLAPSE_REASONING_MODES: [&str; 3] =
 pub const FONT_SCALE_MIN: i64 = 80;
 /// Upper bound for the `font_scale` setting, in percent.
 pub const FONT_SCALE_MAX: i64 = 150;
+/// Lower bound for the `pet_scale` setting, in percent.
+pub const PET_SCALE_MIN: i64 = 50;
+/// Upper bound for the `pet_scale` setting, in percent.
+pub const PET_SCALE_MAX: i64 = 150;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Session {
@@ -84,6 +88,11 @@ pub struct AppSettings {
     pub collapse_reasoning: String,
     pub pet_x: Option<i64>,
     pub pet_y: Option<i64>,
+    /// Whether the desktop pet window is shown. Off by default.
+    pub pet_enabled: bool,
+    /// Percentage scale of the pet window, from `PET_SCALE_MIN` to
+    /// `PET_SCALE_MAX` (100 = the base 180px size).
+    pub pet_scale: i64,
     /// Saved main-window geometry, in physical pixels.
     pub window_x: Option<i64>,
     pub window_y: Option<i64>,
@@ -114,6 +123,8 @@ impl Default for AppSettings {
             collapse_reasoning: "collapsed_after_done".into(),
             pet_x: None,
             pet_y: None,
+            pet_enabled: false,
+            pet_scale: 100,
             window_x: None,
             window_y: None,
             window_width: None,
@@ -555,6 +566,14 @@ impl Database {
         if let Some(v) = get_setting(&conn, "pet_y")? {
             settings.pet_y = v.parse().ok();
         }
+        if let Some(v) = get_setting(&conn, "pet_enabled")? {
+            settings.pet_enabled = v == "true";
+        }
+        if let Some(v) = get_setting(&conn, "pet_scale")? {
+            if let Ok(parsed) = v.parse() {
+                settings.pet_scale = parsed;
+            }
+        }
         if let Some(v) = get_setting(&conn, "window_x")? {
             settings.window_x = v.parse().ok();
         }
@@ -611,6 +630,14 @@ impl Database {
                     .parse::<i64>()
                     .map_err(|_| Error::InvalidArgument("window geometry must be an integer".into()))?;
             }
+            "pet_enabled" => {
+                if value != "true" && value != "false" {
+                    return Err(Error::InvalidArgument(
+                        "pet_enabled must be \"true\" or \"false\"".into(),
+                    ));
+                }
+            }
+            "pet_scale" => validate_range(value, PET_SCALE_MIN, PET_SCALE_MAX, "pet_scale")?,
             "theme" => validate_enum(value, &THEMES, "theme")?,
             "background_preset" => {
                 validate_enum(value, &BACKGROUND_PRESETS, "background_preset")?

@@ -25,6 +25,9 @@ import {
   FONT_SCALE_MAX,
   FONT_SCALE_MIN,
   FONT_SCALE_STEP,
+  PET_SCALE_MAX,
+  PET_SCALE_MIN,
+  PET_SCALE_STEP,
   THEME_PREFERENCES,
   type BackgroundPreset,
   type CollapseReasoningMode,
@@ -58,6 +61,7 @@ export function SettingsPage({ onBack }: { onBack: () => void }) {
     apiKeyStatus,
     apiKeyError,
     saveSetting,
+    setPetEnabled,
     saveApiKey,
     removeApiKey,
   } = useAppStore();
@@ -389,6 +393,45 @@ export function SettingsPage({ onBack }: { onBack: () => void }) {
                 onChange={(event) => void saveSetting("font_scale", Number(event.target.value))}
               />
               <span className="slider-value">{settings.font_scale}%</span>
+            </div>
+          </div>
+
+          <div className="settings-row">
+            <span className="settings-row-label">
+              <span>{t("settings.petEnabled")}</span>
+              <span className="settings-row-hint">{t("settings.petEnabledHint")}</span>
+            </span>
+            <div className="settings-row-control">
+              <label className="switch">
+                <input
+                  type="checkbox"
+                  checked={settings.pet_enabled}
+                  aria-label={t("settings.petEnabled")}
+                  onChange={(event) => void setPetEnabled(event.target.checked)}
+                />
+                <span className="switch-track" />
+                <span className="switch-thumb" />
+              </label>
+            </div>
+          </div>
+
+          <div className="settings-row">
+            <span className="settings-row-label">
+              <span>{t("settings.petScale")}</span>
+              <span className="settings-row-hint">{t("settings.petScaleHint")}</span>
+            </span>
+            <div className="settings-row-control slider-row">
+              <input
+                className="slider"
+                type="range"
+                min={PET_SCALE_MIN}
+                max={PET_SCALE_MAX}
+                step={PET_SCALE_STEP}
+                value={settings.pet_scale}
+                aria-label={t("settings.petScale")}
+                onChange={(event) => void saveSetting("pet_scale", Number(event.target.value))}
+              />
+              <span className="slider-value">{settings.pet_scale}%</span>
             </div>
           </div>
         </section>

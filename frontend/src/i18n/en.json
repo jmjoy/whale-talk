@@ -47,7 +47,8 @@
     "noSessionTitle": "No chat open",
     "noSessionHint": "Create a chat in the sidebar to get started.",
     "closeError": "Dismiss",
-    "scrollToBottom": "Scroll to bottom"
+    "scrollToBottom": "Scroll to bottom",
+    "scrollToTop": "Scroll to top"
   },
   "settings": {
     "title": "Settings",
@@ -83,6 +84,10 @@
     "fontFamilyHint": "Enter a CSS font-family value, or leave empty for the system default",
     "fontFamilyPlaceholder": "e.g. \"Fira Code\", monospace",
     "fontScale": "Font size",
+    "petEnabled": "Desktop pet",
+    "petEnabledHint": "Show the whale girl pet on the desktop",
+    "petScale": "Pet size",
+    "petScaleHint": "Adjust the pet's size on the desktop",
     "quit": "Quit",
     "secretError": "System secret service unavailable",
     "appearance": "Appearance",

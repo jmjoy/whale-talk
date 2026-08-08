@@ -47,7 +47,8 @@
     "noSessionTitle": "没有打开的会话",
     "noSessionHint": "在左侧新建一个会话开始聊天。",
     "closeError": "关闭提示",
-    "scrollToBottom": "回到底部"
+    "scrollToBottom": "回到底部",
+    "scrollToTop": "回到顶部"
   },
   "settings": {
     "title": "设置",
@@ -83,6 +84,10 @@
     "fontFamilyHint": "输入 CSS font-family 值，留空则使用系统默认字体",
     "fontFamilyPlaceholder": "例如：\"Fira Code\", monospace",
     "fontScale": "字体大小",
+    "petEnabled": "桌面宠物",
+    "petEnabledHint": "在桌面上显示鲸鱼娘宠物",
+    "petScale": "宠物大小",
+    "petScaleHint": "调整鲸鱼娘宠物在桌面上的尺寸",
     "quit": "退出",
     "secretError": "系统密钥服务不可用",
     "appearance": "外观",

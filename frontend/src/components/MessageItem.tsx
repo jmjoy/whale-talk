@@ -84,16 +84,15 @@ export const MessageItem = memo(function MessageItem({
         </details>
       ) : null}
 
-      {/* While the reasoning block is still streaming and no reply text has
-          arrived yet, keep the reply panel hidden. */
-      !(streaming && message.reasoning && !message.content) ? (
+      {/* While the reply is still streaming and no text has arrived yet, the
+          reply panel stays hidden and a typing indicator shows instead. */
+      !(streaming && !message.content) ? (
         <div className="message-body">
           {message.role === "user" ? (
             <div className="user-text">{message.content}</div>
           ) : (
             <Markdown content={message.content} />
           )}
-          {streaming && !message.content ? <span className="cursor" /> : null}
           {stopped ? (
             <div className="message-stopped">
               <CircleStop size={13} />
@@ -105,6 +104,14 @@ export const MessageItem = memo(function MessageItem({
               {t("chat.errorPrefix")}: {message.error}
             </div>
           ) : null}
+        </div>
+      ) : null}
+
+      {streaming && !message.content && !stopped ? (
+        <div className="typing-indicator" aria-label={t("chat.thinking")}>
+          <span className="typing-dot" />
+          <span className="typing-dot" />
+          <span className="typing-dot" />
         </div>
       ) : null}
 

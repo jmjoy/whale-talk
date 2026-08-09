@@ -13,7 +13,7 @@
     "url": "https://github.com/jmjoy/whale-talk/issues"
   },
   "scripts": {
-    "dev": "node scripts/setup-linux-icon.mjs && cd backend && cargo tauri dev",
+    "dev": "cd backend && cargo tauri dev",
     "build": "cd backend && cargo tauri build",
     "frontend:dev": "pnpm --dir frontend dev",
     "frontend:build": "pnpm --dir frontend build",

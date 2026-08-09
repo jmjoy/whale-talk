@@ -68,8 +68,6 @@ pnpm install
 pnpm dev
 ```
 
-`pnpm dev` 会自动安装用户级桌面入口（`~/.local/share/applications/io.github.jmjoy.whale-talk.desktop`），Wayland 任务栏（GNOME/COSMIC）才能把窗口匹配到应用图标。如果直接执行 `cd backend && cargo tauri dev`，请先在仓库根目录运行一次 `node scripts/setup-linux-icon.mjs`。
-
 桌宠默认关闭，可在**设置 → 通用**中开启**桌面宠物**来显示（托盘菜单也可开关）。请先在**设置**中保存 DeepSeek API Key，然后新建会话即可开始聊天。
 
 ## 外观设置

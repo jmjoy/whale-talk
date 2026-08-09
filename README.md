@@ -68,12 +68,6 @@ pnpm install
 pnpm dev            # runs cargo tauri dev from the workspace root
 ```
 
-`pnpm dev` automatically installs a user-level desktop entry
-(`~/.local/share/applications/io.github.jmjoy.whale-talk.desktop`) so Wayland
-shells (GNOME/COSMIC) can match the window to the app icon. If you run
-`cd backend && cargo tauri dev` directly, run `node scripts/setup-linux-icon.mjs`
-once first from the repo root.
-
 The desktop pet is off by default — open **Settings → General** and turn on **Desktop pet** to show it (the tray menu can toggle it too). First save your DeepSeek API key in **Settings**, then start a new chat.
 
 ## Appearance

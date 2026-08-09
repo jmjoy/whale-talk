@@ -61,4 +61,4 @@ jobs:
             - Commit: `${{ github.sha }}`
             - Artifacts: .deb (Linux installer), .AppImage
           prerelease: ${{ contains(github.ref_name, 'nightly') }}
-          uploadUpdaterJson: false
+          includeUpdaterJson: false

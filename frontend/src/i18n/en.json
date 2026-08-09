@@ -3,7 +3,8 @@
     "appName": "鲸语 Whale Talk",
     "copy": "Copy",
     "copied": "Copied",
-    "copyFailed": "Copy failed"
+    "copyFailed": "Copy failed",
+    "loading": "Loading…"
   },
   "sidebar": {
     "newChat": "New chat",

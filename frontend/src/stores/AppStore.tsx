@@ -82,6 +82,8 @@ interface AppStoreValue {
   stoppedMessageIds: string[];
   searchStatus: Record<string, string>;
   chatError: string | null;
+  /** True once the startup load (settings/sessions/messages) has settled. */
+  initialized: boolean;
   focusTarget: FocusTarget | null;
   draftRestore: DraftRestore | null;
   selectSession: (id: string) => void;
@@ -126,6 +128,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const [stoppedMessageIds, setStoppedMessageIds] = useState<string[]>([]);
   const [searchStatus, setSearchStatus] = useState<Record<string, string>>({});
   const [chatError, setChatError] = useState<string | null>(null);
+  const [initialized, setInitialized] = useState(false);
   const [focusTarget, setFocusTarget] = useState<FocusTarget | null>(null);
   const [draftRestore, setDraftRestore] = useState<DraftRestore | null>(null);
   const [prefersDark, setPrefersDark] = useState<boolean>(() => systemPrefersDark());
@@ -189,7 +192,11 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
         setActiveSessionId(created.id);
         setMessages((prev) => ({ ...prev, [created.id]: [] }));
       })
-      .catch((error) => setChatError(String(error)));
+      .catch((error) => setChatError(String(error)))
+      .finally(() => {
+        // Loading is over once the startup load settles, success or failure.
+        if (!cancelled) setInitialized(true);
+      });
 
     api
       .getApiKeyStatus()
@@ -566,6 +573,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       stoppedMessageIds,
       searchStatus,
       chatError,
+      initialized,
       focusTarget,
       draftRestore,
       selectSession,
@@ -601,6 +609,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       stoppedMessageIds,
       searchStatus,
       chatError,
+      initialized,
       focusTarget,
       draftRestore,
       selectSession,

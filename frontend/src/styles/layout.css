@@ -52,3 +52,31 @@
   position: relative;
   z-index: 1;
 }
+
+/* Full-window loading overlay shown while the app loads its database on
+   startup. Sits above the UI so nothing reads as "empty" before data loads. */
+.loading-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--font-sm);
+  animation: loading-in var(--motion-base) var(--ease-out);
+}
+
+.loading-screen .spinner {
+  color: var(--accent);
+}
+
+@keyframes loading-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

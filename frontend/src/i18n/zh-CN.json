@@ -38,7 +38,6 @@
     "effortMax": "最高",
     "summarizeTitle": "生成标题",
     "searching": "正在联网搜索…",
-    "searchCompleted": "搜索完成",
     "emptyInput": "消息不能为空",
     "sendError": "请求失败",
     "errorPrefix": "错误",

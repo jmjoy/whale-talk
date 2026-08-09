@@ -6,7 +6,6 @@ import {
   Globe,
   Gauge,
   Cpu,
-  Loader2,
   MessageSquareDashed,
   ScrollText,
   Send,
@@ -33,8 +32,12 @@ const EFFORT_KEYS: Record<ReasoningEffort, string> = {
 };
 
 const TEXTAREA_MAX_HEIGHT = 160;
-/** Distance from the bottom, in pixels, still considered "at the bottom". */
-const BOTTOM_THRESHOLD = 80;
+/** Distance from the bottom, in pixels, still considered "at the bottom".
+ *  Must stay small: while streaming, every delta re-pins a user who is still
+ *  near the bottom, so a large slack lets that re-pinning erase small scroll-
+ *  aways — the view feels like it always auto-scrolls and the "scroll to
+ *  bottom" button never shows. Any real scroll-away has to unpin right away. */
+const BOTTOM_THRESHOLD = 8;
 /** Distance from the top, in pixels, still considered "at the top". */
 const TOP_THRESHOLD = 40;
 
@@ -67,6 +70,9 @@ export function ChatView() {
 
   const [titleDraft, setTitleDraft] = useState(session?.title ?? "");
   const [draft, setDraft] = useState("");
+  // Web search running for the current reply: the composer is empty (draft is
+  // cleared on send) and disabled, so the placeholder shows the search status.
+  const searching = streaming && status !== undefined && status !== "completed" && !draft;
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   // Inline editing of a sent user message: the message id being edited and
   // the current textarea content.
@@ -92,28 +98,23 @@ export function ChatView() {
     setIsNearTop(value);
   };
 
-  /** Jumps the message list straight to the newest message. A direct scrollTop
-   * write is used instead of a smooth scroll: every streaming delta restarts
-   * a smooth animation, which can never catch up with fast output and leaves
-   * the panel looking frozen. */
-  const stickToBottom = () => {
-    const element = messagesRef.current;
-    if (element) element.scrollTop = element.scrollHeight;
-  };
+  const isElementNearBottom = (element: HTMLDivElement) =>
+    element.scrollHeight - element.scrollTop - element.clientHeight <= BOTTOM_THRESHOLD;
+  const isElementNearTop = (element: HTMLDivElement) => element.scrollTop <= TOP_THRESHOLD;
 
   useEffect(() => {
     setTitleDraft(session?.title ?? "");
   }, [session?.id, session?.title]);
-
-  const isElementNearBottom = (element: HTMLDivElement) =>
-    element.scrollHeight - element.scrollTop - element.clientHeight <= BOTTOM_THRESHOLD;
-  const isElementNearTop = (element: HTMLDivElement) => element.scrollTop <= TOP_THRESHOLD;
 
   // Reopening a chat always starts pinned to the latest message.
   useEffect(() => {
     setNearBottom(true);
   }, [activeSessionId]);
 
+  // The scroll listener only attaches once `.messages` exists. On launch the
+  // active session loads asynchronously, so the element may mount after this
+  // effect first runs (ref still null then) — re-run it whenever the session
+  // changes so a (re)mounted list always gets the listener.
   useEffect(() => {
     const element = messagesRef.current;
     if (!element) return;
@@ -123,20 +124,29 @@ export function ChatView() {
     };
     element.addEventListener("scroll", handleScroll, { passive: true });
     return () => element.removeEventListener("scroll", handleScroll);
-  }, []);
+  }, [activeSessionId]);
 
-  // New content only pulls the view down when the user is already at (or
-  // near) the bottom, or has not scrolled away from it. Scrolling up to read
-  // earlier text is never interrupted by streaming output.
+  // Streaming follow. The live scroll position is the source of truth: on
+  // every delta, recompute the near-bottom flag from the DOM instead of
+  // trusting a cached flag that a scroll event may have last updated just
+  // before a delta re-render. Scrolling back down to the bottom therefore
+  // re-enables auto-scroll on the very next delta, no matter how scroll
+  // events and deltas interleave.
   useEffect(() => {
-    if (isNearBottomRef.current) {
-      stickToBottom();
+    const element = messagesRef.current;
+    if (!element) return;
+    const nearBottom = isElementNearBottom(element);
+    setNearBottom(nearBottom);
+    if (nearBottom) {
+      element.scrollTop = element.scrollHeight;
     }
   }, [list, streaming]);
 
-  // Layout shifts that grow content without a new `list` reference — the
-  // web-search status bar popping in, or the reply panel suddenly appearing
-  // once reasoning finishes — are caught here and re-pinned to the bottom.
+  // Layout shifts that grow content without a new `list` reference — e.g. the
+  // reply panel suddenly appearing once reasoning finishes — are caught here
+  // and re-pinned to the bottom.
+  // Same as the scroll listener: re-observe the element whenever it (re)mounts
+  // with an active session.
   useEffect(() => {
     const element = messagesRef.current;
     if (!element) return;
@@ -147,7 +157,7 @@ export function ChatView() {
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+  }, [activeSessionId]);
 
   // Re-derive the top state from the real scroll position whenever the list
   // is replaced (e.g. switching to a session too short to scroll, where no
@@ -339,19 +349,11 @@ export function ChatView() {
 
       <footer className="chat-footer">
         <div className="chat-footer-inner">
-          {status ? (
-            <div className="search-status">
-              <Loader2 className="spinner" size={13} />
-              <span>
-                {status === "completed" ? t("chat.searchCompleted") : t("chat.searching")}
-              </span>
-            </div>
-          ) : null}
           <div className="composer">
             <textarea
               ref={textareaRef}
               value={draft}
-              placeholder={t("chat.inputPlaceholder")}
+              placeholder={searching ? `⟳ ${t("chat.searching")}` : t("chat.inputPlaceholder")}
               rows={1}
               disabled={streaming}
               onChange={(event) => setDraft(event.target.value)}

@@ -38,7 +38,6 @@
     "effortMax": "Max",
     "summarizeTitle": "Generate title",
     "searching": "Searching the web…",
-    "searchCompleted": "Search complete",
     "emptyInput": "Message must not be empty",
     "sendError": "Request failed",
     "errorPrefix": "Error",

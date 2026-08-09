@@ -19,15 +19,6 @@
   margin: 0 auto;
 }
 
-.search-status {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--text-muted);
-  font-size: var(--font-sm);
-  padding-bottom: var(--space-2);
-}
-
 .spinner {
   animation: spin 1s linear infinite;
 }

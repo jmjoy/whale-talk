@@ -396,7 +396,11 @@ impl ksni::Tray for WhaleTray {
     }
 
     fn icon_name(&self) -> String {
-        APP_ID.into()
+        // Must match the icon filename the bundle installs into
+        // /usr/share/icons/hicolor/*/apps/, which is derived from
+        // `productName` in tauri.conf.json. The bundled pixmap is the
+        // fallback for shells that ignore the theme icon.
+        "whale-talk".into()
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {

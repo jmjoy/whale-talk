@@ -897,48 +897,6 @@ fn init_schema(conn: &mut Connection) -> rusqlite::Result<()> {
          );",
     )?;
 
-    // Older databases were created before the `system_prompt` and
-    // `last_user_message_at` columns existed. `CREATE TABLE IF NOT EXISTS`
-    // cannot add columns to an existing table, so migrate them here. The FTS
-    // index is dropped first because adding columns to its content table can
-    // leave the external-content index unusable.
-    let sessions_need_column_migration = !column_exists(conn, "sessions", "system_prompt")?
-        || !column_exists(conn, "sessions", "last_user_message_at")?;
-    if sessions_need_column_migration {
-        conn.execute_batch(
-            "DROP TRIGGER IF EXISTS sessions_ai;
-             DROP TRIGGER IF EXISTS sessions_ad;
-             DROP TRIGGER IF EXISTS sessions_au;
-             DROP TABLE IF EXISTS sessions_fts;",
-        )?;
-    }
-
-    if !column_exists(conn, "sessions", "system_prompt")? {
-        conn.execute(
-            "ALTER TABLE sessions ADD COLUMN system_prompt TEXT NOT NULL DEFAULT ''",
-            [],
-        )?;
-    }
-
-    // Older databases were created before the `last_user_message_at` column
-    // existed. Backfill it from the latest user message, falling back to the
-    // session creation time for empty conversations.
-    if !column_exists(conn, "sessions", "last_user_message_at")? {
-        conn.execute(
-            "ALTER TABLE sessions ADD COLUMN last_user_message_at INTEGER NOT NULL DEFAULT 0",
-            [],
-        )?;
-        conn.execute(
-            "UPDATE sessions
-             SET last_user_message_at = COALESCE(
-                 (SELECT MAX(m.created_at) FROM messages m
-                  WHERE m.session_id = sessions.id AND m.role = 'user'),
-                 created_at
-             )",
-            [],
-        )?;
-    }
-
     conn.execute_batch(
         "CREATE VIRTUAL TABLE IF NOT EXISTS sessions_fts USING fts5(
              title,
@@ -979,26 +937,7 @@ fn init_schema(conn: &mut Connection) -> rusqlite::Result<()> {
          CREATE INDEX IF NOT EXISTS idx_messages_status ON messages(status);",
     )?;
 
-    if sessions_need_column_migration {
-        conn.execute(
-            "INSERT INTO sessions_fts(sessions_fts) VALUES('rebuild')",
-            [],
-        )?;
-    }
-
     Ok(())
-}
-
-fn column_exists(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
-    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
-    let mut rows = stmt.query([])?;
-    while let Some(row) = rows.next()? {
-        let name: String = row.get(1)?;
-        if name == column {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 #[cfg(test)]
@@ -1152,83 +1091,6 @@ mod tests {
         assert_eq!(sessions[0].id, blank.id);
         assert_eq!(sessions[0].model, "deepseek-v4-flash");
         assert!(sessions[0].web_search_enabled);
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[tokio::test]
-    async fn legacy_sessions_table_is_migrated_with_new_columns() {
-        let dir = std::env::temp_dir().join(format!("whale-test-{}", Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let db_path = dir.join("legacy.db");
-        {
-            let conn = Connection::open(&db_path).unwrap();
-            conn.execute_batch(
-                "CREATE TABLE sessions (
-                    id TEXT PRIMARY KEY,
-                    title TEXT NOT NULL DEFAULT '',
-                    web_search_enabled INTEGER NOT NULL DEFAULT 0,
-                    model TEXT NOT NULL DEFAULT 'deepseek-v4-flash',
-                    reasoning_effort TEXT NOT NULL DEFAULT 'high',
-                    created_at INTEGER NOT NULL,
-                    updated_at INTEGER NOT NULL
-                );
-                CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-                CREATE TABLE messages (
-                    id TEXT PRIMARY KEY,
-                    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-                    role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
-                    content TEXT NOT NULL DEFAULT '',
-                    reasoning TEXT NOT NULL DEFAULT '',
-                    search_items TEXT,
-                    status TEXT NOT NULL DEFAULT 'streaming',
-                    error TEXT,
-                    seq INTEGER NOT NULL,
-                    created_at INTEGER NOT NULL
-                );
-                CREATE VIRTUAL TABLE sessions_fts USING fts5(
-                    title,
-                    content='sessions',
-                    content_rowid='rowid',
-                    tokenize='trigram'
-                );
-                CREATE TRIGGER sessions_au AFTER UPDATE ON sessions BEGIN
-                    INSERT INTO sessions_fts(sessions_fts, rowid, title)
-                        VALUES ('delete', old.rowid, old.title);
-                    INSERT INTO sessions_fts(rowid, title) VALUES (new.rowid, new.title);
-                END;",
-            )
-            .unwrap();
-            conn.execute(
-                "INSERT INTO sessions (id, title, web_search_enabled, model, reasoning_effort, created_at, updated_at)
-                 VALUES ('legacy', 'Old chat', 0, 'deepseek-v4-flash', 'high', 1, 1)",
-                [],
-            )
-            .unwrap();
-            conn.execute(
-                "INSERT INTO messages (id, session_id, role, content, reasoning, search_items, status, error, seq, created_at)
-                 VALUES ('legacy-user', 'legacy', 'user', 'hi', '', NULL, 'done', NULL, 1, 500)",
-                [],
-            )
-            .unwrap();
-            conn.execute(
-                "INSERT INTO messages (id, session_id, role, content, reasoning, search_items, status, error, seq, created_at)
-                 VALUES ('legacy-assistant', 'legacy', 'assistant', 'hello', '', NULL, 'done', NULL, 2, 2000)",
-                [],
-            )
-            .unwrap();
-        }
-        let db = Database::open(&db_path).unwrap();
-        let legacy = db.get_session("legacy").await.unwrap().unwrap();
-        assert_eq!(legacy.title, "Old chat");
-        assert_eq!(legacy.system_prompt, "");
-        // The backfill must use the latest user message, not the later
-        // assistant reply.
-        assert_eq!(legacy.last_user_message_at, 500);
-        let session = db
-            .create_session("deepseek-v4-flash", "high", false, "Hello")
-            .await
-            .unwrap();
-        assert_eq!(session.system_prompt, "Hello");
         std::fs::remove_dir_all(&dir).ok();
     }
 

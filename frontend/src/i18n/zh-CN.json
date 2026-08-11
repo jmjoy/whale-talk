@@ -39,6 +39,8 @@
     "effortMax": "最高",
     "summarizeTitle": "生成标题",
     "searching": "正在联网搜索…",
+    "replying": "正在回复…",
+    "thinkingInProgress": "正在思考…",
     "emptyInput": "消息不能为空",
     "sendError": "请求失败",
     "errorPrefix": "错误",

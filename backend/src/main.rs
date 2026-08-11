@@ -169,27 +169,34 @@ async fn save_main_window_geometry(app: &tauri::AppHandle, geometry: MainWindowG
     }
 }
 
+/// Whether the session is a native Wayland one. An explicit GDK_BACKEND wins
+/// (e.g. `x11` selects XWayland), otherwise fall back to WAYLAND_DISPLAY /
+/// XDG_SESSION_TYPE. Non-Linux platforms never report Wayland.
+fn is_wayland_session() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(backend) = std::env::var("GDK_BACKEND") {
+            backend
+                .split(',')
+                .any(|choice| choice.eq_ignore_ascii_case("wayland"))
+        } else {
+            std::env::var_os("WAYLAND_DISPLAY").is_some()
+                || std::env::var("XDG_SESSION_TYPE")
+                    .map(|session| session.eq_ignore_ascii_case("wayland"))
+                    .unwrap_or(false)
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 /// Whether the compositor exposes real global window positions. Wayland
 /// clients cannot read or set them (COSMIC reports 0,0), so persisting x/y is
 /// meaningless there; size is unaffected.
 fn position_persistable() -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        if let Ok(backend) = std::env::var("GDK_BACKEND") {
-            // Explicit backend choice wins, e.g. XWayland via GDK_BACKEND=x11.
-            return !backend
-                .split(',')
-                .any(|choice| choice.eq_ignore_ascii_case("wayland"));
-        }
-        if std::env::var_os("WAYLAND_DISPLAY").is_some()
-            || std::env::var("XDG_SESSION_TYPE")
-                .map(|session| session.eq_ignore_ascii_case("wayland"))
-                .unwrap_or(false)
-        {
-            return false;
-        }
-    }
-    true
+    !is_wayland_session()
 }
 
 /// Applies the saved geometry on startup, skipping positions that ended up
@@ -595,6 +602,17 @@ fn ensure_pet_window(app: &tauri::AppHandle, settings: &AppSettings) -> Result<(
 fn main() {
     #[cfg(target_os = "linux")]
     {
+        // Wayland 下 fcitx5 经合成器 input-method 协议显示候选框，GTK_IM_MODULE
+        // 额外驱动 on-the-spot 预编辑导致候选框闪烁（如 COSMIC）。在 GTK 初始化
+        // 前 unset，让 GTK 回落到内置输入法，fcitx5 功能不受影响。
+        // Safety: 此时尚未产生任何线程、GTK 也未初始化，单线程修改环境变量是
+        // sound 的。
+        if is_wayland_session() {
+            unsafe {
+                std::env::remove_var("GTK_IM_MODULE");
+            }
+        }
+
         // GTK 3 uses prgname as the Wayland app_id and as the X11 WM_CLASS
         // instance name. Matching it to the identifier lets desktop shells
         // (GNOME/COSMIC) associate the window with our .desktop file and show

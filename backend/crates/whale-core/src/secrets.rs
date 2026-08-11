@@ -20,16 +20,11 @@ impl SecretStore {
     }
 
     fn keyring(&self) -> Result<&Keyring> {
-        self.keyring
-            .as_ref()
-            .ok_or(crate::Error::SecretUnavailable)
+        self.keyring.as_ref().ok_or(crate::Error::SecretUnavailable)
     }
 
     pub async fn get_api_key(&self) -> Result<Option<String>> {
-        let items = self
-            .keyring()?
-            .search_items(&[APP_ATTR, KEY_ATTR])
-            .await?;
+        let items = self.keyring()?.search_items(&[APP_ATTR, KEY_ATTR]).await?;
         let Some(item) = items.first() else {
             return Ok(None);
         };
@@ -48,16 +43,18 @@ impl SecretStore {
         }
         self.clear_api_key().await?;
         self.keyring()?
-            .create_item("鲸语 Whale Talk DeepSeek API Key", &[APP_ATTR, KEY_ATTR], key, true)
+            .create_item(
+                "鲸语 Whale Talk DeepSeek API Key",
+                &[APP_ATTR, KEY_ATTR],
+                key,
+                true,
+            )
             .await?;
         Ok(())
     }
 
     pub async fn clear_api_key(&self) -> Result<()> {
-        let items = self
-            .keyring()?
-            .search_items(&[APP_ATTR, KEY_ATTR])
-            .await?;
+        let items = self.keyring()?.search_items(&[APP_ATTR, KEY_ATTR]).await?;
         for item in items {
             item.delete().await?;
         }

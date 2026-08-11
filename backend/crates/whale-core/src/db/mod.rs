@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use chrono::Utc;
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::Mutex;
@@ -16,8 +16,11 @@ pub const THEMES: [&str; 3] = ["system", "light", "dark"];
 /// Allowed values for the `background_preset` setting.
 pub const BACKGROUND_PRESETS: [&str; 5] = ["none", "aurora", "dusk", "ocean", "mono"];
 /// Allowed values for the `collapse_reasoning` setting.
-pub const COLLAPSE_REASONING_MODES: [&str; 3] =
-    ["always_collapsed", "collapsed_after_done", "always_expanded"];
+pub const COLLAPSE_REASONING_MODES: [&str; 3] = [
+    "always_collapsed",
+    "collapsed_after_done",
+    "always_expanded",
+];
 /// Lower bound for the `font_scale` setting, in percent.
 pub const FONT_SCALE_MIN: i64 = 80;
 /// Upper bound for the `font_scale` setting, in percent.
@@ -439,11 +442,7 @@ impl Database {
 
     /// Bumps a session's timestamps after messages changed under it, so
     /// `last_user_message_at` never points at a discarded message.
-    pub async fn touch_session(
-        &self,
-        session_id: &str,
-        last_user_message_at: i64,
-    ) -> Result<()> {
+    pub async fn touch_session(&self, session_id: &str, last_user_message_at: i64) -> Result<()> {
         let conn = self.conn.lock().await;
         conn.execute(
             "UPDATE sessions SET updated_at = ?1, last_user_message_at = ?2 WHERE id = ?3",
@@ -495,7 +494,12 @@ impl Database {
         Ok(out)
     }
 
-    fn search_fts(&self, conn: &Connection, query: &str, out: &mut Vec<SearchResult>) -> Result<()> {
+    fn search_fts(
+        &self,
+        conn: &Connection,
+        query: &str,
+        out: &mut Vec<SearchResult>,
+    ) -> Result<()> {
         let match_query = fts_match_query(query);
         let mut msg_stmt = conn.prepare(
             "SELECT m.id, m.session_id, m.content, s.title, s.updated_at
@@ -552,7 +556,12 @@ impl Database {
         Ok(())
     }
 
-    fn search_like(&self, conn: &Connection, query: &str, out: &mut Vec<SearchResult>) -> Result<()> {
+    fn search_like(
+        &self,
+        conn: &Connection,
+        query: &str,
+        out: &mut Vec<SearchResult>,
+    ) -> Result<()> {
         let pattern = format!("%{}%", query.to_lowercase());
         let mut msg_stmt = conn.prepare(
             "SELECT m.id, m.session_id, m.content, s.title, s.updated_at
@@ -680,9 +689,9 @@ impl Database {
                 validate_enum(value, &COLLAPSE_REASONING_MODES, "collapse_reasoning")?
             }
             "pet_x" | "pet_y" | "window_x" | "window_y" | "window_width" | "window_height" => {
-                value
-                    .parse::<i64>()
-                    .map_err(|_| Error::InvalidArgument("window geometry must be an integer".into()))?;
+                value.parse::<i64>().map_err(|_| {
+                    Error::InvalidArgument("window geometry must be an integer".into())
+                })?;
             }
             "pet_enabled" => {
                 if value != "true" && value != "false" {
@@ -693,9 +702,7 @@ impl Database {
             }
             "pet_scale" => validate_range(value, PET_SCALE_MIN, PET_SCALE_MAX, "pet_scale")?,
             "theme" => validate_enum(value, &THEMES, "theme")?,
-            "background_preset" => {
-                validate_enum(value, &BACKGROUND_PRESETS, "background_preset")?
-            }
+            "background_preset" => validate_enum(value, &BACKGROUND_PRESETS, "background_preset")?,
             "background_opacity" => validate_range(value, 0, 100, "background_opacity")?,
             "background_blur" => validate_range(value, 0, 40, "background_blur")?,
             "font_scale" => validate_range(value, FONT_SCALE_MIN, FONT_SCALE_MAX, "font_scale")?,
@@ -953,7 +960,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(session.model, "deepseek-v4-flash");
-        let user = db.insert_user_message(&session.id, "hello 世界").await.unwrap();
+        let user = db
+            .insert_user_message(&session.id, "hello 世界")
+            .await
+            .unwrap();
         let session_after_user = db.get_session(&session.id).await.unwrap().unwrap();
         assert_eq!(session_after_user.last_user_message_at, user.created_at);
         let assistant = db.insert_assistant_message(&session.id).await.unwrap();
@@ -974,7 +984,11 @@ mod tests {
         assert_eq!(messages[1].content, "hi");
 
         let results = db.search("hello").await.unwrap();
-        assert!(results.iter().any(|r| r.message_id == Some(user.id.clone())));
+        assert!(
+            results
+                .iter()
+                .any(|r| r.message_id == Some(user.id.clone()))
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -1031,8 +1045,12 @@ mod tests {
         db.update_user_message(&user.id, "hello (edited)")
             .await
             .unwrap();
-        db.delete_messages_after(&session.id, user.seq).await.unwrap();
-        db.touch_session(&session.id, user.created_at).await.unwrap();
+        db.delete_messages_after(&session.id, user.seq)
+            .await
+            .unwrap();
+        db.touch_session(&session.id, user.created_at)
+            .await
+            .unwrap();
 
         let messages = db.get_messages(&session.id).await.unwrap();
         assert_eq!(messages.len(), 1);
@@ -1047,8 +1065,16 @@ mod tests {
 
         // Deleting must also clean the search index (FTS messages_ad trigger).
         let results = db.search("follow-up").await.unwrap();
-        assert!(!results.iter().any(|r| r.message_id == Some(user.id.clone())));
-        assert!(!results.iter().any(|r| r.message_id == Some(last_user.id.clone())));
+        assert!(
+            !results
+                .iter()
+                .any(|r| r.message_id == Some(user.id.clone()))
+        );
+        assert!(
+            !results
+                .iter()
+                .any(|r| r.message_id == Some(last_user.id.clone()))
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -1108,10 +1134,11 @@ mod tests {
             .unwrap();
         assert_eq!(updated.reasoning_effort, "none");
         assert!(updated.web_search_enabled);
-        assert!(db
-            .update_session_config(&session.id, None, Some("bogus"), None)
-            .await
-            .is_err());
+        assert!(
+            db.update_session_config(&session.id, None, Some("bogus"), None)
+                .await
+                .is_err()
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -1156,7 +1183,11 @@ mod tests {
         for preset in BACKGROUND_PRESETS {
             db.set_setting("background_preset", preset).await.unwrap();
         }
-        assert!(db.set_setting("background_preset", "rainbow").await.is_err());
+        assert!(
+            db.set_setting("background_preset", "rainbow")
+                .await
+                .is_err()
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -1192,10 +1223,11 @@ mod tests {
         }
         assert!(db.set_setting("collapse_reasoning", "true").await.is_err());
         assert!(db.set_setting("collapse_reasoning", "false").await.is_err());
-        assert!(db
-            .set_setting("collapse_reasoning", "sometimes")
-            .await
-            .is_err());
+        assert!(
+            db.set_setting("collapse_reasoning", "sometimes")
+                .await
+                .is_err()
+        );
         db.set_setting("collapse_reasoning", "always_expanded")
             .await
             .unwrap();

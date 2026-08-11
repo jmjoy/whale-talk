@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tauri::{
     Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindowBuilder,
     WindowEvent,
@@ -22,17 +22,36 @@ const APP_ID: &str = "io.github.jmjoy.whale-talk";
 #[derive(Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum StreamEvent {
-    MessageStarted { message: ChatMessage },
-    ReasoningDelta { message_id: String, delta: String },
-    TextDelta { message_id: String, delta: String },
-    SearchStatus { status: String },
-    Done { message: ChatMessage },
-    Error { message_id: String, message: String },
-    SessionUpdated { session: Session },
+    MessageStarted {
+        message: ChatMessage,
+    },
+    ReasoningDelta {
+        message_id: String,
+        delta: String,
+    },
+    TextDelta {
+        message_id: String,
+        delta: String,
+    },
+    SearchStatus {
+        status: String,
+    },
+    Done {
+        message: ChatMessage,
+    },
+    Error {
+        message_id: String,
+        message: String,
+    },
+    SessionUpdated {
+        session: Session,
+    },
     /// Emitted after a user message was edited: everything after that message
     /// (inclusive of the old reply) has been discarded from the database, so
     /// the frontend should truncate its list at that message.
-    MessagesTruncated { after_message_id: String },
+    MessagesTruncated {
+        after_message_id: String,
+    },
 }
 
 /// Last known main-window geometry. Fields are filled in independently by
@@ -193,9 +212,7 @@ fn restore_main_window_geometry(app: &tauri::AppHandle, settings: &AppSettings) 
         let x = x as i32;
         let y = y as i32;
         let (window_w, window_h) = match (settings.window_width, settings.window_height) {
-            (Some(w), Some(h))
-                if (200..=10_000).contains(&w) && (200..=10_000).contains(&h) =>
-            {
+            (Some(w), Some(h)) if (200..=10_000).contains(&w) && (200..=10_000).contains(&h) => {
                 (w as i32, h as i32)
             }
             _ => {
@@ -707,11 +724,7 @@ fn main() {
 
 #[tauri::command]
 async fn get_sessions(state: State<'_, AppState>) -> Result<Vec<Session>, String> {
-    state
-        .db
-        .list_sessions()
-        .await
-        .map_err(|e| e.to_string())
+    state.db.list_sessions().await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -815,15 +828,8 @@ async fn get_messages(
 }
 
 #[tauri::command]
-async fn search(
-    state: State<'_, AppState>,
-    query: String,
-) -> Result<Vec<SearchResult>, String> {
-    state
-        .db
-        .search(&query)
-        .await
-        .map_err(|e| e.to_string())
+async fn search(state: State<'_, AppState>, query: String) -> Result<Vec<SearchResult>, String> {
+    state.db.search(&query).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1087,12 +1093,7 @@ async fn run_stream_pipeline(
 
     let message = state
         .db
-        .complete_assistant_message(
-            &params.assistant.id,
-            &content,
-            &reasoning,
-            search_items,
-        )
+        .complete_assistant_message(&params.assistant.id, &content, &reasoning, search_items)
         .await
         .map_err(|e| e.to_string())?;
     let _ = on_event.send(StreamEvent::Done { message });
@@ -1306,11 +1307,7 @@ fn get_system_locale() -> Option<String> {
 }
 
 #[tauri::command]
-async fn set_setting(
-    state: State<'_, AppState>,
-    key: String,
-    value: String,
-) -> Result<(), String> {
+async fn set_setting(state: State<'_, AppState>, key: String, value: String) -> Result<(), String> {
     state
         .db
         .set_setting(&key, &value)
@@ -1320,11 +1317,7 @@ async fn set_setting(
 
 #[tauri::command]
 async fn get_api_key_status(state: State<'_, AppState>) -> Result<bool, String> {
-    state
-        .secrets
-        .has_api_key()
-        .await
-        .map_err(|e| e.to_string())
+    state.secrets.has_api_key().await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1513,7 +1506,9 @@ mod tests {
         let task = spawn_pending();
         let guard = registry.register("session-2", task.abort_handle());
 
-        let handle = registry.take("session-2").expect("handle should be registered");
+        let handle = registry
+            .take("session-2")
+            .expect("handle should be registered");
         handle.abort();
         let result = task.await;
         assert!(result.expect_err("task was aborted").is_cancelled());

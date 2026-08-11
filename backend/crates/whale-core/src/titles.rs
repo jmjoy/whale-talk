@@ -28,10 +28,7 @@ pub async fn summarize(
     language: &str,
     history: &[HistoryEntry],
 ) -> Result<String> {
-    let key = secrets
-        .get_api_key()
-        .await?
-        .ok_or(crate::Error::NoApiKey)?;
+    let key = secrets.get_api_key().await?.ok_or(crate::Error::NoApiKey)?;
     let sample = build_sample(history);
     if sample.trim().is_empty() {
         return Ok(String::new());

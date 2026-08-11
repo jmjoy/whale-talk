@@ -1,5 +1,5 @@
 use futures_util::StreamExt;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::{Error, Result};
@@ -270,7 +270,12 @@ fn extract_output_text(value: &Value) -> Option<String> {
 }
 
 fn clean_title(raw: &str) -> String {
-    let mut title = raw.trim().trim_matches('"').trim_matches('\'').trim().to_string();
+    let mut title = raw
+        .trim()
+        .trim_matches('"')
+        .trim_matches('\'')
+        .trim()
+        .to_string();
     if title.starts_with("```") {
         title = title
             .lines()
@@ -315,10 +320,7 @@ impl SseBuffer {
 
 fn find_event_end(buf: &[u8]) -> Option<usize> {
     let lf = buf.windows(2).position(|w| w == b"\n\n").map(|i| i + 2);
-    let crlf = buf
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .map(|i| i + 4);
+    let crlf = buf.windows(4).position(|w| w == b"\r\n\r\n").map(|i| i + 4);
     match (lf, crlf) {
         (Some(a), Some(b)) => Some(a.min(b)),
         (Some(a), None) => Some(a),
@@ -340,11 +342,7 @@ fn extract_data(block: &[u8]) -> Option<String> {
         return None;
     }
     let data = data_lines.join("\n");
-    if data == "[DONE]" {
-        None
-    } else {
-        Some(data)
-    }
+    if data == "[DONE]" { None } else { Some(data) }
 }
 
 #[cfg(test)]
@@ -355,7 +353,10 @@ mod tests {
     fn sse_parser_handles_crlf_and_partial_chunks() {
         let mut parser = SseBuffer::default();
         let mut out = Vec::new();
-        parser.push(b"event: x\r\ndata: {\"type\":\"a\"}\r\n\r\ndata: {\"ty", &mut out);
+        parser.push(
+            b"event: x\r\ndata: {\"type\":\"a\"}\r\n\r\ndata: {\"ty",
+            &mut out,
+        );
         assert_eq!(out.len(), 1);
         parser.push(b"pe\":\"b\"}\n\n", &mut out);
         assert_eq!(out, vec!["{\"type\":\"a\"}", "{\"type\":\"b\"}"]);
@@ -400,15 +401,21 @@ mod tests {
             web_search: false,
             instructions: None,
         };
-        assert!(build_chat_request(&none_config, &[]).get("instructions").is_none());
+        assert!(
+            build_chat_request(&none_config, &[])
+                .get("instructions")
+                .is_none()
+        );
 
         let empty_config = ChatConfig {
             instructions: Some(String::new()),
             ..none_config
         };
-        assert!(build_chat_request(&empty_config, &[])
-            .get("instructions")
-            .is_none());
+        assert!(
+            build_chat_request(&empty_config, &[])
+                .get("instructions")
+                .is_none()
+        );
     }
 
     #[test]
@@ -419,14 +426,8 @@ mod tests {
 
     #[test]
     fn responses_url_joins_base_and_endpoint() {
-        assert_eq!(
-            responses_url(""),
-            "https://api.deepseek.com/responses"
-        );
-        assert_eq!(
-            responses_url("  "),
-            "https://api.deepseek.com/responses"
-        );
+        assert_eq!(responses_url(""), "https://api.deepseek.com/responses");
+        assert_eq!(responses_url("  "), "https://api.deepseek.com/responses");
         assert_eq!(
             responses_url("https://api.deepseek.com"),
             "https://api.deepseek.com/responses"
